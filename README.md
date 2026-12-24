@@ -20,21 +20,31 @@ General-purpose **OSRS-style Bingo & Battleship** faction-family event platform 
 
 ## Quickstart (Home Server / Cloudflare Tunnel)
 
-1. Copy the example config and generate a 32-byte AES-256-GCM master key:
-   ```bash
-   cp config.example.toml config.toml
-   openssl rand -hex 32
-   ```
-2. Edit `config.toml` (or set `PT_EVENTS_*` env vars):
-   - `server.port` — set any free port so it doesn't collide with other services behind Cloudflare Tunnel (default `8085`).
-   - `server.behind_https_proxy = true` — ensures `Secure` flag on session cookies behind Cloudflare Tunnel.
-   - `security.master_key_hex` (or `PT_EVENTS_MASTER_KEY`) — paste the 64-char hex key from step 1.
-   - `bootstrap.admin_torn_ids` — your Torn Player ID so you are immediately Admin on first login.
-   - `bootstrap.allowed_faction_ids` — your PT family faction IDs.
-   - `torn_api.public_service_key` *(optional)* — a Public-level Torn API key for syncing public catalogs (`logtypes`, `items`) and family rosters (`faction/members`).
-3. Build & run:
-   ```bash
-   cargo build --release
-   ./target/release/pt-events
-   ```
-4. Point your Cloudflare Tunnel hostname (e.g. `events.qeztorn.com`) at `http://127.0.0.1:<port>`.
+Prerequisites on your Linux box: `rustup`/`cargo`, `git`, `openssl`, `curl`, `systemd`, and [`just`](https://github.com/casey/just) (plus optional `sqlite3` for online `.backup` snapshots).
+
+### First-Time Deploy (`just deploy`)
+```bash
+git clone https://github.com/qezTorn/pt-events.git
+cd pt-events
+just deploy
+```
+`just deploy` will:
+1. Create `data/uploads`, `data/backups`, and `bin/`.
+2. Copy `config.example.toml` → `config.toml` (`chmod 600`) with a freshly generated 32-byte AES-256-GCM master key (if `config.toml` doesn't already exist).
+3. Build the release binary into `bin/pt-events`.
+4. Install, enable, and start the hardened `/etc/systemd/system/pt-events.service` unit.
+5. Verify `GET /health` and print the local origin URL for your Cloudflare Tunnel.
+
+Then edit `config.toml` to set your `server.port`, `bootstrap.admin_torn_ids`, `bootstrap.allowed_faction_ids`, and optional `torn_api.public_service_key`, and run:
+```bash
+just restart
+```
+Point your Cloudflare Tunnel hostname (e.g. `events.qeztorn.com`) at `http://127.0.0.1:<port>`.
+
+### Deploying Updates (`just update`)
+```bash
+just update
+```
+`just update` fast-forward pulls `origin/master`, takes a timestamped SQLite backup in `data/backups/` (keeping the latest 14), compiles the new release binary while the live service keeps running, atomically swaps `bin/pt-events`, restarts `pt-events.service`, and checks `/health`.
+
+Other handy recipes (`just` lists all of them): `just status`, `just logs`, `just backup`, `just restart`, `just dev`, `just test`, `just uninstall`.

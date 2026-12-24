@@ -1,0 +1,25 @@
+[Unit]
+Description=PT Events (Torn City Faction Family Bingo & Battleship)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__GROUP__
+WorkingDirectory=__WORKDIR__
+Environment=RUST_LOG=info,sqlx=warn
+Environment=PT_EVENTS_CONFIG=__WORKDIR__/config.toml
+ExecStart=__WORKDIR__/bin/pt-events
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# Standard systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=__WORKDIR__/data
+
+[Install]
+WantedBy=multi-user.target
