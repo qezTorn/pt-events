@@ -1,0 +1,58 @@
+# PT Events configuration example
+# Copy to config.toml and fill in your values, OR override any field via environment variables
+# prefixed with PT_EVENTS_ (e.g. PT_EVENTS_PORT=8090, PT_EVENTS_MASTER_KEY=...).
+
+[server]
+# Bind address and port (configurable so it never collides with other services behind Cloudflare Tunnel)
+bind_addr = "127.0.0.1"
+port = 8085
+# Set true when served behind HTTPS (e.g. Cloudflare Tunnel) so session cookies get the Secure flag
+behind_https_proxy = true
+# Base public URL used in Discord webhook links (no trailing slash)
+public_base_url = "https://events.qeztorn.com"
+# Path to SQLite database file
+database_path = "./data/pt-events.db"
+# Directory for manual proof image uploads (PNG/JPG/WebP)
+uploads_dir = "./data/uploads"
+# Max proof image upload size in bytes (default 5 MiB)
+max_upload_bytes = 5242880
+
+[branding]
+# Site display name shown in UI & Discord embeds
+app_name = "PT Events"
+# Short tag sent via Torn API `comment=` parameter so players clearly see our requests in Torn's API Usage Log
+torn_api_comment = "PTEvents"
+# Faction family display name
+family_name = "PT Family"
+
+[security]
+# REQUIRED: 32-byte key encoded as 64 hex chars (generate with: `openssl rand -hex 32`)
+# Used for AES-256-GCM encryption of opt-in event API keys at rest.
+# Prefer setting PT_EVENTS_MASTER_KEY as an environment variable in production.
+master_key_hex = "0000000000000000000000000000000000000000000000000000000000000000"
+# Session lifetime in hours (default 14 days)
+session_ttl_hours = 336
+
+[bootstrap]
+# Torn Player IDs that are automatically granted Admin on first login (and ensured Admin on startup)
+admin_torn_ids = []
+# Initial allowlist of Torn Faction IDs in your faction family (editable later in Admin UI)
+allowed_faction_ids = []
+
+[torn_api]
+# Optional dedicated PUBLIC-access Torn API key used strictly for syncing public Torn catalogs
+# (v2/torn/logcategories, v2/torn/logtypes, v2/torn/items) and family faction rosters (v2/faction/{id}/members).
+# Leave empty to sync on-demand using the clicking Admin/Events Team member's key.
+public_service_key = ""
+# Background poller cadence in seconds per opted-in player during live events (default 240s = 4 min)
+poll_interval_secs = 240
+# Per-player dedup cooldown in seconds for on-demand Sync buttons (default 15s)
+manual_sync_cooldown_secs = 15
+# Max concurrent outbound requests to api.torn.com
+max_concurrent_requests = 6
+# Global rolling 60s request cap for this server IP (hard ceiling well below Torn's 5,000/min IP limit)
+global_max_requests_per_min = 400
+# Conservative per-user rolling 60s cap for our app (leaves >80% of Torn's 100/min user quota free for TornPDA/TornTools)
+per_user_max_requests_per_min = 20
+# Max pagination pages per user/log sync tick
+max_log_pages_per_sync = 5

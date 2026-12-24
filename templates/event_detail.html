@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}{{ event.title }} — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.25rem;">
+      <span class="badge {% if event.status == "live" %}badge-live{% else if event.status == "setup" %}badge-setup{% else %}badge-warn{% endif %}">{{ event.status }}</span>
+      <span class="badge">{{ event.mode }}</span>
+      <span class="badge">{{ opted_in_count }} / {{ total_members_count }} keys opted in</span>
+    </div>
+    <h1>{{ event.title }}</h1>
+    {% if !event.description.is_empty() %}
+      <p class="muted" style="margin:0;">{{ event.description }}</p>
+    {% endif %}
+  </div>
+  <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+    {% if can_sync_self %}
+      <button class="btn btn-primary"
+              hx-post="/events/{{ event.slug }}/sync"
+              hx-vals='{"scope":"self"}'
+              hx-target="#sync-status-slot"
+              hx-swap="innerHTML">
+        ⟳ Sync My Logs
+      </button>
+    {% endif %}
+    {% if can_sync_team %}
+      <button class="btn btn-success"
+              hx-post="/events/{{ event.slug }}/sync"
+              hx-vals='{"scope":"team"}'
+              hx-target="#sync-status-slot"
+              hx-swap="innerHTML">
+        ⟳ Sync My Team
+      </button>
+    {% endif %}
+    {% if can_sync_all %}
+      <button class="btn btn-warn"
+              hx-post="/events/{{ event.slug }}/sync"
+              hx-vals='{"scope":"all"}'
+              hx-target="#sync-status-slot"
+              hx-swap="innerHTML">
+        ⟳ Sync Everybody
+      </button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="subnav">
+  <a class="active" href="/events/{{ event.slug }}">Board</a>
+  {% if event.is_battleship() %}
+    {% match my_membership %}
+      {% when Some with (m) %}
+        {% if m.can_command_team() || user.is_events_team() %}
+          <a href="/events/{{ event.slug }}/ships">Fleet Setup</a>
+        {% endif %}
+      {% when None %}
+        {% if user.is_events_team() %}
+          <a href="/events/{{ event.slug }}/ships">Fleet Setup</a>
+        {% endif %}
+    {% endmatch %}
+  {% endif %}
+  <a href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a href="/events/{{ event.slug }}/audit">Audit Log</a>
+  {% if user.is_events_team() %}
+    <a href="/events/{{ event.slug }}/manage">Event Builder</a>
+    <a href="/events/{{ event.slug }}/teams">Teams</a>
+    <a href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+  {% endif %}
+</div>
+
+{% match flash_msg %}
+  {% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>
+  {% when None %}
+{% endmatch %}
+{% match flash_err %}
+  {% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>
+  {% when None %}
+{% endmatch %}
+
+{# Live HTMX progress bar slot for Sync My Logs / Sync My Team / Sync Everybody #}
+<div id="sync-status-slot"></div>
+
+{# Player Team & Opt-In Event API Key Bar #}
+<div class="card card-subtle" x-data="{ openOptIn: false }">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+    <div>
+      {% match my_team %}
+        {% when Some with (t) %}
+          <strong>Your Team:</strong>
+          <span class="team-dot" style="background:{{ t.color }};"></span><strong>{{ t.name }}</strong>
+          {% match my_membership %}
+            {% when Some with (m) %}<span class="badge">{{ m.team_role }}</span>{% when None %}
+          {% endmatch %}
+          {% if event.is_battleship() %}
+            · <span class="badge badge-setup">Ammo: {{ t.ammo_available() }}</span>
+          {% endif %}
+        {% when None %}
+          <span class="muted">You are not assigned to a team yet — Events Team can place you on the roster.</span>
+      {% endmatch %}
+    </div>
+    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+      {% match my_key %}
+        {% when Some with (k) %}
+          {% if k.status == "active" %}
+            <span class="badge badge-live">Auto-Tracking Active (…{{ k.key_last4 }} · {{ k.access_type }})</span>
+            <span class="small muted">Last sync: {{ my_key_last_sync }}</span>
+          {% else %}
+            <span class="badge badge-danger">Key Paused: {{ k.last_error_msg }}</span>
+          {% endif %}
+          <button type="button" class="btn btn-sm" @click="openOptIn = !openOptIn">Replace Key</button>
+          <form method="post" action="/events/{{ event.slug }}/revoke-key" style="display:inline;" onsubmit="return confirm('Purge your stored API key for this event?');">
+            <button type="submit" class="btn btn-danger btn-sm">Revoke &amp; Purge</button>
+          </form>
+        {% when None %}
+          {% if event.allows_key_opt_in() %}
+            <span class="badge badge-warn">Auto-Tracking Not Enabled</span>
+            <button type="button" class="btn btn-success btn-sm" @click="openOptIn = !openOptIn">Opt In Torn Log Key</button>
+          {% else %}
+            <span class="small muted">Event keys are purged / closed.</span>
+          {% endif %}
+      {% endmatch %}
+    </div>
+  </div>
+
+  {% if event.allows_key_opt_in() %}
+  <div x-show="openOptIn" x-cloak style="margin-top:1rem;border-top:1px solid var(--border);padding-top:1rem;">
+    <h3 style="margin-top:0;">Opt In a Least-Privilege Torn Tracking Key</h3>
+    <p class="small muted">
+      Only the exact Torn log IDs required by this event's tiles are ever queried (<code>v2/user/log?log=…</code>).
+      Unrelated logs are never fetched or saved, and your key is auto-purged when this event is archived.
+    </p>
+    <div style="margin:0.75rem 0;">
+      <a class="btn btn-success btn-sm" href="{{ tracking_key_url }}" target="_blank" rel="noopener noreferrer">
+        1. Create Custom Key on Torn (user:basic,log only) ↗
+      </a>
+    </div>
+    {% include "partials/tos_table.html" %}
+    <form method="post" action="/events/{{ event.slug }}/opt-in-key" style="margin-top:0.85rem;">
+      <div class="form-group">
+        <label>2. Paste your 16-character Custom Torn Key (<code>user:basic,log</code>)</label>
+        <input type="password" name="api_key" maxlength="16" minlength="16" required autocomplete="off" placeholder="16-character Torn API key">
+      </div>
+      <div class="form-group">
+        <label class="checkbox-label">
+          <input type="checkbox" name="accept_tos" value="1" required>
+          <span>I have read the Torn API Terms of Service table above and consent to encrypted storage of my key strictly for this event until I revoke it or the event is archived.</span>
+        </label>
+      </div>
+      <div class="form-group">
+        <label class="checkbox-label">
+          <input type="checkbox" name="consent_full_access" value="1">
+          <span class="small muted"><em>(Only check if pasting a Full Access or over-scoped key instead of the recommended Custom key)</em> — I understand this key grants more permissions than required and explicitly consent to storing it for this event.</span>
+        </label>
+      </div>
+      <button type="submit" class="btn btn-primary">Verify &amp; Save Encrypted Key</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+{# Live-refreshable board container (refreshes every 20s and immediately on boardRefresh after a Sync Job completes!) #}
+<div id="live-board-container"
+     hx-get="/events/{{ event.slug }}/partials/board{% match selected_team_id %}{% when Some with (tid) %}?team_id={{ tid }}{% when None %}{% endmatch %}"
+     hx-trigger="boardRefresh from:body, every 20s"
+     hx-swap="innerHTML">
+  {% include "partials/board_content.html" %}
+</div>
+{% endblock %}

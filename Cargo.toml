@@ -1,0 +1,50 @@
+[package]
+name = "pt-events"
+version = "0.1.0"
+edition = "2024"
+description = "PT Events — Torn City faction family Bingo & Battleship event platform with strict Torn API v2 compliance"
+
+[dependencies]
+# Web & async runtime
+axum = { version = "0.8", features = ["multipart", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "limit"] }
+
+# Database (SQLite bundled, WAL mode, compile-safe migrations)
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate", "chrono", "json"] }
+
+# HTTP client for Torn API v2 & Discord webhooks (rustls, no system OpenSSL needed)
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Server-side HTML templates & embedded static assets
+askama = "0.12"
+rust-embed = "8"
+mime_guess = "2"
+
+# Serialization & config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+urlencoding = "2"
+
+# Cryptography & security (AES-256-GCM for opt-in event API keys, SHA-256 for sessions)
+aes-gcm = "0.10"
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+zeroize = { version = "1", features = ["derive"] }
+
+# Time, IDs, errors & logging
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

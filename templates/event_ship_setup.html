@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Fleet Setup — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Battleship Fleet Setup — {{ team.name }}</h1>
+    <p class="muted">Place your vessels on your {{ grid_size }}×{{ grid_size }} hidden ocean grid before the event goes Live. Unplaced fleets are automatically randomized at launch.</p>
+  </div>
+  <a class="btn btn-ghost" href="/events/{{ event.slug }}">← Back to Event</a>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+<div class="card"
+     x-data="shipPlacer({{ grid_size }}, [{% for (idx, name, len) in fleet_specs %}{index:{{ idx }},name:'{{ name }}',length:{{ len }}}{% if !loop.last %},{% endif %}{% endfor %}], {{ existing_ships_json }})">
+  <div class="grid-2">
+    <div>
+      <h3 style="margin-top:0;">1. Select Vessel &amp; Orientation</h3>
+      <div style="display:flex;gap:0.5rem;margin-bottom:0.85rem;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" @click="toggleOrientation()">
+          Orientation: <strong x-text="orientation === 'H' ? 'Horizontal →' : 'Vertical ↓'"></strong>
+        </button>
+        {% if !locked %}
+        <form method="post" action="/events/{{ event.slug }}/ships/auto" style="display:inline;">
+          <input type="hidden" name="team_id" value="{{ team.id }}">
+          <button type="submit" class="btn btn-warn btn-sm">Auto-Place Random Fleet</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:0.45rem;">
+        <template x-for="(spec, i) in fleetSpecs" :key="spec.index">
+          <button type="button" class="btn"
+                  :class="selectedIdx === i ? 'btn-primary' : (placements[i] ? 'btn-success' : '')"
+                  @click="selectedIdx = i"
+                  style="justify-content:space-between;">
+            <span x-text="`${spec.name} (${spec.length} cells)`"></span>
+            <span class="small" x-text="placements[i] ? `Placed (${placements[i].orientation})` : 'Unplaced'"></span>
+          </button>
+        </template>
+      </div>
+
+      <template x-if="errorMsg">
+        <div class="alert alert-danger" style="margin-top:0.85rem;" x-text="errorMsg"></div>
+      </template>
+
+      {% if !locked %}
+      <form method="post" action="/events/{{ event.slug }}/ships" style="margin-top:1rem;">
+        <input type="hidden" name="team_id" value="{{ team.id }}">
+        <input type="hidden" name="placements_json" :value="serializedPlacements()">
+        <button type="submit" class="btn btn-success" :disabled="!allPlaced()">Save Fleet Placement</button>
+      </form>
+      {% else %}
+        <div class="alert alert-warn" style="margin-top:1rem;">Fleet is locked because the event is already Live.</div>
+      {% endif %}
+    </div>
+
+    <div>
+      <h3 style="margin-top:0;">2. Click Grid to Place Selected Ship</h3>
+      <div class="ocean-grid" style="grid-template-columns: repeat({{ grid_size }}, minmax(0, 1fr));">
+        <template x-for="r in gridSize" :key="r">
+          <template x-for="c in gridSize" :key="c">
+            <button type="button"
+                    class="ocean-cell"
+                    :class="cellShipIndex(r - 1, c - 1) >= 0 ? 'own-ship' : 'fireable'"
+                    @click="{% if !locked %}placeAt(r - 1, c - 1){% endif %}"
+                    x-text="cellShipIndex(r - 1, c - 1) >= 0 ? (cellShipIndex(r - 1, c - 1) + 1) : String.fromCharCode(64 + c) + r">
+            </button>
+          </template>
+        </template>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

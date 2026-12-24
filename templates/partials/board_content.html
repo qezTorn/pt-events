@@ -1,0 +1,243 @@
+{% if fog_hidden %}
+  <div class="card card-subtle" style="text-align:center;padding:2.5rem 1.25rem;">
+    <span class="badge badge-setup">Fog of War Active</span>
+    <h2 style="margin:0.75rem 0 0.4rem 0;">The Board is Hidden Until Launch</h2>
+    <p class="muted" style="max-width:560px;margin:0 auto;">
+      Opt in your least-privilege Torn tracking key above so you're ready the instant Events Team flips this event to <strong>Live</strong>!
+      {% if event.is_battleship() %}
+        Team Captains &amp; Officers can already place their Battleship fleet on the <strong>Fleet Setup</strong> page.
+      {% endif %}
+    </p>
+  </div>
+{% else %}
+
+  {% if event.is_bingo() %}
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.85rem;">
+        <div>
+          <h2 style="margin:0;">Bingo Board ({{ event.grid_rows }}×{{ event.grid_cols }})</h2>
+          <span class="small muted">
+            {% if event.bingo_lockout != 0 %}Lockout Mode (first team claims tile exclusively){% else %}Standard Mode (all teams can complete tiles){% endif %}
+            · Row +{{ event.bingo_row_bonus }} · Col +{{ event.bingo_col_bonus }} · Diag +{{ event.bingo_diag_bonus }} · Blackout +{{ event.bingo_blackout_bonus }}
+          </span>
+        </div>
+        {% if !teams.is_empty() %}
+          <form method="get" action="/events/{{ event.slug }}" style="display:flex;gap:0.45rem;align-items:center;">
+            <label style="margin:0;">View Team Progress:</label>
+            <select name="team_id" onchange="this.form.submit()" style="width:auto;">
+              {% for t in teams %}
+                <option value="{{ t.id }}" {% match selected_team_id %}{% when Some with (sid) %}{% if sid.to_owned() == t.id %}selected{% endif %}{% when None %}{% endmatch %}>{{ t.name }}</option>
+              {% endfor %}
+            </select>
+          </form>
+        {% endif %}
+      </div>
+
+      <div class="bingo-grid" style="grid-template-columns: repeat({{ event.grid_cols }}, minmax(0, 1fr));">
+        {% for row in bingo_rows %}
+          {% for cell_opt in row %}
+            {% match cell_opt %}
+              {% when Some with (tile) %}
+                <div class="bingo-tile {% if tile.is_completed %}completed{% else if tile.locked_by_other %}locked-other{% endif %}">
+                  <div>
+                    <div class="tile-meta">
+                      <span>R{{ tile.row_idx + 1 }}C{{ tile.col_idx + 1 }}</span>
+                      <span class="badge">{{ tile.points }} pts</span>
+                    </div>
+                    <div class="tile-title">{{ tile.title }}</div>
+                    <div class="tile-rule">{{ tile.rule_summary }}</div>
+                    {% if !tile.description.is_empty() %}
+                      <div class="small muted" style="margin-bottom:0.4rem;">{{ tile.description }}</div>
+                    {% endif %}
+                  </div>
+                  <div>
+                    {% match tile.locked_by_name %}
+                      {% when Some with (owner) %}
+                        <div class="small" style="margin-bottom:0.3rem;">
+                          <span class="badge badge-live">Claimed: {{ owner }}</span>
+                        </div>
+                      {% when None %}
+                    {% endmatch %}
+                    <div class="tile-meta">
+                      <span>{{ tile.progress_label }}</span>
+                      <span>{{ tile.progress_pct }}%</span>
+                    </div>
+                    <div class="progress-track" style="height:7px;margin:0;">
+                      <div class="progress-fill" style="width: {{ tile.progress_pct }}%;"></div>
+                    </div>
+                  </div>
+                </div>
+              {% when None %}
+                <div class="bingo-tile empty-slot">Empty Slot</div>
+            {% endmatch %}
+          {% endfor %}
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Bingo Standings</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Team</th>
+              <th>Tiles</th>
+              <th>Lines (R/C/D)</th>
+              <th>Tile Pts</th>
+              <th>Bonus Pts</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in bingo_standings %}
+              <tr>
+                <td>{{ loop.index }}</td>
+                <td><span class="team-dot" style="background:{{ s.team_color }};"></span><strong>{{ s.team_name }}</strong></td>
+                <td>{{ s.tiles_completed }}</td>
+                <td>{{ s.completed_rows.len() }} / {{ s.completed_cols.len() }} / {{ s.completed_diagonals }}{% if s.blackout %} <span class="badge badge-live">BLACKOUT</span>{% endif %}</td>
+                <td>{{ s.tile_points }}</td>
+                <td>{{ s.bonus_points }}</td>
+                <td><strong>{{ s.total_points }}</strong></td>
+              </tr>
+            {% else %}
+              <tr><td colspan="7" class="muted">No teams created yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  {% else %}
+    {# BATTLESHIP MODE #}
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+        <div>
+          <h2 style="margin:0;">Battleship Standings &amp; Ammo</h2>
+          <span class="small muted">
+            Hit +{{ event.battleship_hit_points }} pts · Sink +{{ event.battleship_sink_points }} pts · Surviving Ship +{{ event.battleship_surviving_ship_points }} pts
+          </span>
+        </div>
+        {% if can_fire_now %}
+          <span class="badge badge-live">Commander Ready: {{ my_ammo_available }} Ammo Available — Click an Enemy Cell Below to Fire!</span>
+        {% endif %}
+      </div>
+      <div class="table-wrap" style="margin-top:0.75rem;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Team</th>
+              <th>Ammo Ready</th>
+              <th>Hits</th>
+              <th>Enemy Ships Sunk</th>
+              <th>Own Fleet Alive</th>
+              <th>Total Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in battleship_standings %}
+              <tr>
+                <td>{{ loop.index }}</td>
+                <td><span class="team-dot" style="background:{{ s.team_color }};"></span><strong>{{ s.team_name }}</strong></td>
+                <td><strong>{{ s.ammo_available }}</strong> <span class="muted small">({{ s.ammo_earned }} earned / {{ s.ammo_spent }} fired)</span></td>
+                <td>{{ s.hits_scored }}</td>
+                <td>{{ s.ships_sunk }}</td>
+                <td>{{ s.surviving_ships }} / {{ s.total_ships }}</td>
+                <td><strong>{{ s.total_points }}</strong></td>
+              </tr>
+            {% else %}
+              <tr><td colspan="7" class="muted">No teams created yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Ocean Radar Grids</h2>
+      <p class="small muted">
+        Your own fleet is shown in blue. Sunk enemy vessels are revealed in crimson.
+        {% if can_fire_now %} Click any unshot cell on an opponent's grid to spend 1 Ammo and fire!{% endif %}
+      </p>
+      <div class="grid-2">
+        {% for ocean in battleship_oceans %}
+          <div class="card card-subtle" style="margin-bottom:0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+              <strong><span class="team-dot" style="background:{{ ocean.team_color }};"></span>{{ ocean.team_name }}</strong>
+              {% if ocean.is_own_team %}<span class="badge badge-setup">Your Fleet</span>{% else %}<span class="badge badge-danger">Target Grid</span>{% endif %}
+            </div>
+            <div class="ocean-grid" style="grid-template-columns: repeat({{ ocean.grid_size }}, minmax(0, 1fr));">
+              {% for row in ocean.rows %}
+                {% for cell in row %}
+                  {% if cell.can_fire %}
+                    <form method="post" action="/events/{{ event.slug }}/fire" style="display:contents;">
+                      <input type="hidden" name="target_team_id" value="{{ ocean.team_id }}">
+                      <input type="hidden" name="row_idx" value="{{ cell.row_idx }}">
+                      <input type="hidden" name="col_idx" value="{{ cell.col_idx }}">
+                      <button type="submit" class="ocean-cell fireable" title="Fire at {{ ocean.team_name }} {{ cell.coord_label }}"
+                              onclick="return confirm('Fire 1 Ammo at {{ ocean.team_name }} {{ cell.coord_label }}?');">
+                        {{ cell.coord_label }}
+                      </button>
+                    </form>
+                  {% else %}
+                    <div class="ocean-cell {% if cell.is_sunk_ship %}sunk{% else if cell.is_hit %}hit{% else if cell.is_shot %}miss{% else if cell.has_own_ship %}own-ship{% endif %}"
+                         title="{{ cell.coord_label }}">
+                      {% if cell.is_sunk_ship %}☠{% else if cell.is_hit %}✕{% else if cell.is_shot %}·{% else if cell.has_own_ship %}■{% else %}{{ cell.coord_label }}{% endif %}
+                    </div>
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.85rem;">
+        <div>
+          <h2 style="margin:0;">Task Board (Complete Goals to Earn Ammo)</h2>
+          <span class="small muted">Showing progress for selected team</span>
+        </div>
+        {% if !teams.is_empty() %}
+          <form method="get" action="/events/{{ event.slug }}" style="display:flex;gap:0.45rem;align-items:center;">
+            <label style="margin:0;">Team:</label>
+            <select name="team_id" onchange="this.form.submit()" style="width:auto;">
+              {% for t in teams %}
+                <option value="{{ t.id }}" {% match selected_team_id %}{% when Some with (sid) %}{% if sid.to_owned() == t.id %}selected{% endif %}{% when None %}{% endmatch %}>{{ t.name }}</option>
+              {% endfor %}
+            </select>
+          </form>
+        {% endif %}
+      </div>
+      <div class="grid-3">
+        {% for tile in battleship_tasks %}
+          <div class="bingo-tile {% if tile.is_completed %}completed{% endif %}">
+            <div>
+              <div class="tile-meta">
+                <span>{% if tile.repeatable %}Repeatable ({{ tile.completions_count }}× done){% else %}One-Time{% endif %}</span>
+                <span class="badge badge-setup">+{{ tile.ammo_reward }} Ammo</span>
+              </div>
+              <div class="tile-title">{{ tile.title }}</div>
+              <div class="tile-rule">{{ tile.rule_summary }}</div>
+            </div>
+            <div>
+              <div class="tile-meta">
+                <span>{{ tile.progress_label }}</span>
+                <span>{{ tile.progress_pct }}%</span>
+              </div>
+              <div class="progress-track" style="height:7px;margin:0;">
+                <div class="progress-fill" style="width: {{ tile.progress_pct }}%;"></div>
+              </div>
+            </div>
+          </div>
+        {% else %}
+          <p class="muted">No tasks added yet.</p>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+{% endif %}

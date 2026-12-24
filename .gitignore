@@ -1,0 +1,9 @@
+/target
+Cargo.lock
+config.toml
+*.db
+*.db-shm
+*.db-wal
+uploads/
+.env
+.DS_Store

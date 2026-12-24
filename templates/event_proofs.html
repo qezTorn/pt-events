@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Proofs &amp; Overrides — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Manual Proofs &amp; Staff Overrides — {{ event.title }}</h1>
+    <p class="muted">Submit screenshot proofs for manual/hybrid tiles, or review pending submissions with full audit logging.</p>
+  </div>
+</div>
+
+<div class="subnav">
+  <a href="/events/{{ event.slug }}">Board</a>
+  <a class="active" href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a href="/events/{{ event.slug }}/audit">Audit Log</a>
+  {% if user.is_events_team() %}
+    <a href="/events/{{ event.slug }}/manage">Event Builder</a>
+    <a href="/events/{{ event.slug }}/teams">Teams</a>
+    <a href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+  {% endif %}
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+<div class="grid-2">
+  {% match my_membership %}
+    {% when Some with (_m) %}
+      <div class="card">
+        <h2 style="margin-top:0;">Submit Manual Proof</h2>
+        <form method="post" action="/events/{{ event.slug }}/proofs" enctype="multipart/form-data">
+          <div class="form-group">
+            <label>Tile</label>
+            <select name="tile_id" required>
+              {% for t in tiles %}
+                <option value="{{ t.id }}">R{{ t.row_idx + 1 }}C{{ t.col_idx + 1 }} — {{ t.title }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Progress Amount (+)</label><input type="number" step="any" name="claimed_delta" value="1" min="0.01" required></div>
+            <div class="form-group"><label>Sub-Goal Index (0 = first)</label><input type="number" name="subgoal_idx" value="0" min="0"></div>
+          </div>
+          <div class="form-group">
+            <label>Screenshot Upload (PNG / JPG / WebP, max 5 MB)</label>
+            <input type="file" name="proof_image" accept="image/png,image/jpeg,image/webp">
+          </div>
+          <div class="form-group">
+            <label>External Proof Link (Optional)</label>
+            <input type="url" name="external_url" placeholder="https://...">
+          </div>
+          <div class="form-group">
+            <label>Note / Torn Log Excerpt</label>
+            <textarea name="note" rows="2" placeholder="Describe what happened or paste Torn log text"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">Submit Proof for Review</button>
+        </form>
+      </div>
+    {% when None %}
+      <div class="card card-subtle muted">Join a team on this event to submit manual proofs.</div>
+  {% endmatch %}
+
+  {% if user.is_events_team() %}
+    <div class="card card-warn">
+      <h2 style="margin-top:0;">Events Team Manual Overrides (Audit-Logged)</h2>
+      <form method="post" action="/events/{{ event.slug }}/overrides/progress" style="margin-bottom:1.1rem;">
+        <h4 style="margin:0 0 0.4rem 0;">Adjust Tile Progress (+/-)</h4>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Team</label>
+            <select name="team_id" required>{% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select>
+          </div>
+          <div class="form-group">
+            <label>Tile</label>
+            <select name="tile_id" required>{% for tile in tiles %}<option value="{{ tile.id }}">{{ tile.title }}</option>{% endfor %}</select>
+          </div>
+          <div class="form-group" style="flex:0 0 110px;"><label>Delta (+/-)</label><input type="number" step="any" name="delta_value" value="1" required></div>
+        </div>
+        <div class="form-group"><label>Mandatory Audit Reason</label><input type="text" name="reason" required placeholder="e.g. Verified in Torn faction news"></div>
+        <button type="submit" class="btn btn-warn btn-sm">Apply Progress Override</button>
+      </form>
+
+      {% if event.is_battleship() %}
+      <form method="post" action="/events/{{ event.slug }}/overrides/ammo" style="border-top:1px solid var(--border);padding-top:0.85rem;">
+        <h4 style="margin:0 0 0.4rem 0;">Adjust Battleship Ammo (+/-)</h4>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Team</label>
+            <select name="team_id" required>{% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select>
+          </div>
+          <div class="form-group" style="flex:0 0 110px;"><label>Ammo Delta</label><input type="number" name="ammo_delta" value="1" required></div>
+        </div>
+        <div class="form-group"><label>Mandatory Audit Reason</label><input type="text" name="reason" required placeholder="e.g. Bonus bounty reward"></div>
+        <button type="submit" class="btn btn-warn btn-sm">Apply Ammo Adjustment</button>
+      </form>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Proof Submissions ({{ proofs.len() }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Status</th><th>Team / Player</th><th>Tile</th><th>Evidence</th><th>Review</th></tr>
+      </thead>
+      <tbody>
+        {% for pd in proofs %}
+          <tr>
+            <td>
+              <span class="badge {% if pd.p.status == "approved" %}badge-live{% else if pd.p.status == "rejected" %}badge-danger{% else %}badge-warn{% endif %}">{{ pd.p.status }}</span>
+              <div class="small muted">{{ pd.created_str }}</div>
+            </td>
+            <td><strong>{{ pd.p.team_name }}</strong><div class="small muted">{{ pd.p.submitted_by_name }} [{{ pd.p.submitted_by_torn_id }}]</div></td>
+            <td><strong>{{ pd.p.tile_title }}</strong><div class="small muted">Claimed: +{{ pd.p.claimed_delta }}</div></td>
+            <td>
+              {% if !pd.p.note.is_empty() %}<div class="small">{{ pd.p.note }}</div>{% endif %}
+              {% if !pd.p.external_url.is_empty() %}<div class="small"><a href="{{ pd.p.external_url }}" target="_blank" rel="noopener noreferrer">External Link ↗</a></div>{% endif %}
+              {% match pd.p.image_filename %}
+                {% when Some with (fname) %}
+                  <a href="/uploads/{{ fname }}" target="_blank"><img class="proof-thumb" src="/uploads/{{ fname }}" alt="Proof screenshot"></a>
+                {% when None %}
+              {% endmatch %}
+            </td>
+            <td>
+              {% if user.is_events_team() && pd.p.status == "pending" %}
+                <form method="post" action="/events/{{ event.slug }}/proofs/{{ pd.p.id }}/review" style="display:flex;flex-direction:column;gap:0.35rem;">
+                  <input type="text" name="review_note" placeholder="Optional note / reason">
+                  <div style="display:flex;gap:0.35rem;">
+                    <button type="submit" name="decision" value="approve" class="btn btn-success btn-sm">Approve</button>
+                    <button type="submit" name="decision" value="reject" class="btn btn-danger btn-sm">Reject</button>
+                  </div>
+                </form>
+              {% else %}
+                <span class="small muted">{{ pd.p.review_note }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="muted">No proof submissions yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

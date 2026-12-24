@@ -1,0 +1,44 @@
+<div class="sync-panel"
+     {% if job.is_running() %}
+     hx-get="/sync-jobs/{{ job.job_id }}"
+     hx-trigger="every 1s"
+     hx-swap="outerHTML"
+     {% endif %}>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+    <div>
+      <strong>
+        {% if job.is_running() %}
+          Syncing {{ job.scope_label }}…
+        {% else %}
+          Sync Complete — {{ job.scope_label }}
+        {% endif %}
+      </strong>
+      <span class="muted small">
+        ({{ job.completed_players }} / {{ job.total_players }} players
+        {% if job.is_running() %} · Checking {{ job.current_player }}{% endif %})
+      </span>
+    </div>
+    <div class="small">
+      <span class="badge badge-live">{{ job.matched_logs }} log match(es)</span>
+      {% if job.tiles_completed > 0 %}
+        <span class="badge badge-setup">{{ job.tiles_completed }} tile completion(s)!</span>
+      {% endif %}
+      {% if job.skipped_recent > 0 %}
+        <span class="badge">{{ job.skipped_recent }} skipped (just synced)</span>
+      {% endif %}
+      {% if job.errors > 0 %}
+        <span class="badge badge-danger">{{ job.errors }} warning(s)</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="progress-track">
+    <div class="progress-fill {% if job.is_running() %}pulsing{% endif %}" style="width: {{ job.percent() }}%;"></div>
+  </div>
+  {% if !job.messages.is_empty() %}
+    <ul class="small muted" style="margin:0.4rem 0 0 1.2rem;padding:0;">
+      {% for m in job.messages %}
+        <li>{{ m }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</div>

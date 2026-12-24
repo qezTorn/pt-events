@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+{% block title %}Event Builder — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Event Builder — {{ event.title }}</h1>
+    <p class="muted">Lifecycle controls, visual Torn-log goal builder, and tile layout.</p>
+  </div>
+  <span class="badge badge-setup">Status: {{ event.status }}</span>
+</div>
+
+<div class="subnav">
+  <a href="/events/{{ event.slug }}">Board</a>
+  <a href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a href="/events/{{ event.slug }}/audit">Audit Log</a>
+  <a class="active" href="/events/{{ event.slug }}/manage">Event Builder</a>
+  <a href="/events/{{ event.slug }}/teams">Teams</a>
+  <a href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+{# Lifecycle Control Bar #}
+<div class="card card-subtle">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+    <div>
+      <strong>Event Lifecycle</strong>
+      <div class="small muted">Currently storing {{ active_keys_count }} encrypted player key(s). Moving to <strong>Archived</strong> permanently purges all stored keys for this event.</div>
+    </div>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+      {% for st in ["draft", "setup", "live", "audit_freeze", "payouts", "archived"] %}
+        <form method="post" action="/events/{{ event.slug }}/lifecycle" style="display:inline;"
+              {% if st.to_string() == "archived" %}onsubmit="return confirm('Archive this event and PERMANENTLY PURGE all {{ active_keys_count }} stored player API keys?');"{% endif %}>
+          <input type="hidden" name="next_status" value="{{ st }}">
+          <button type="submit" class="btn btn-sm {% if event.status == st.to_string() %}btn-primary{% else if st.to_string() == "archived" %}btn-danger{% else %}btn-ghost{% endif %}">
+            {{ st }}
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{# Shared searchable datalists from Torn public catalogs #}
+<datalist id="torn-logtype-list">
+  {% for lt in log_types %}
+    <option value="{{ lt.id }}">[{{ lt.category_title }}] {{ lt.title }} (#{{ lt.id }})</option>
+  {% endfor %}
+</datalist>
+<datalist id="torn-item-list">
+  {% for it in items %}
+    <option value="{{ it.id }}">{{ it.name }} (#{{ it.id }})</option>
+  {% endfor %}
+</datalist>
+
+<div class="grid-2">
+  {# Visual Torn-Log Goal Builder #}
+  <div class="card" x-data="goalRuleBuilder()">
+    <h2 style="margin-top:0;">Add / Update Tile (Visual Torn-Log Rule Builder)</h2>
+    {% if log_types.is_empty() %}
+      <div class="alert alert-warn small">
+        Torn log catalog hasn't been synced yet. An Admin can click <strong>Sync Torn Public Catalogs</strong> on the <a href="/admin">Admin page</a> to enable searchable log &amp; item dropdowns (you can still type log IDs manually right now).
+      </div>
+    {% endif %}
+
+    <form method="post" action="/events/{{ event.slug }}/tiles">
+      <input type="hidden" name="rule_json" :value="toRuleJson()">
+
+      <div class="form-row">
+        <div class="form-group"><label>Row (0-based)</label><input type="number" name="row_idx" value="0" min="0" max="20" required></div>
+        <div class="form-group"><label>Col (0-based)</label><input type="number" name="col_idx" value="0" min="0" max="20" required></div>
+        <div class="form-group"><label>Points (Bingo)</label><input type="number" name="points" value="10" min="0"></div>
+        <div class="form-group"><label>Ammo (Battleship)</label><input type="number" name="ammo_reward" value="1" min="0"></div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group"><label>Tile Title</label><input type="text" name="title" required placeholder="e.g. Pop 50 Xanax"></div>
+        <div class="form-group">
+          <label>Verification Mode</label>
+          <select name="verification_mode">
+            <option value="hybrid">Hybrid (Auto Torn Log + Manual Proof)</option>
+            <option value="auto">Auto Torn Log Only</option>
+            <option value="manual">Manual Proof Only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Short Description / Instructions</label>
+        <input type="text" name="description" placeholder="Optional clarifications for players">
+      </div>
+
+      <div class="form-row" style="margin-bottom:0.8rem;">
+        <label class="checkbox-label">
+          <input type="checkbox" name="repeatable" value="1">
+          <span>Repeatable Task (earns Ammo each completion)</span>
+        </label>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Max Completions (blank = unlimited)</label>
+          <input type="number" name="max_completions" min="1" placeholder="Optional">
+        </div>
+      </div>
+
+      <div class="card card-subtle">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;">
+          <strong>Goal Rules</strong>
+          <div style="display:flex;gap:0.4rem;align-items:center;">
+            <select x-model="combinator" style="width:auto;">
+              <option value="all">Match ALL Sub-Goals (AND)</option>
+              <option value="any">Match ANY Sub-Goal (OR)</option>
+            </select>
+            <button type="button" class="btn btn-sm" @click="addSubgoal()">+ Sub-Goal</button>
+          </div>
+        </div>
+
+        <template x-for="(sg, sIdx) in subgoals" :key="sIdx">
+          <div class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
+              <strong class="small" x-text="`Sub-Goal #${sIdx + 1}`"></strong>
+              <button type="button" class="btn btn-ghost btn-sm" x-show="subgoals.length > 1" @click="removeSubgoal(sIdx)">Remove</button>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Label</label><input type="text" x-model="sg.label" placeholder="e.g. Xanax Used"></div>
+              <div class="form-group"><label>Torn Log Type ID(s) (search or CSV)</label><input type="text" list="torn-logtype-list" x-model="sg.log_type_id" placeholder="e.g. 2290 (leave blank for manual)"></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Aggregation</label>
+                <select x-model="sg.aggregation">
+                  <option value="count">Team Cumulative Count</option>
+                  <option value="sum_field">Sum Numeric Data Field</option>
+                  <option value="single_match">Single Event / Rare Drop</option>
+                  <option value="distinct_members">N Distinct Teammates</option>
+                  <option value="distinct_field">Distinct Data Field Values</option>
+                </select>
+              </div>
+              <div class="form-group"><label>Target</label><input type="number" step="any" x-model="sg.target" min="1"></div>
+              <div class="form-group" x-show="sg.aggregation === 'distinct_members'">
+                <label>Per-Member Target</label>
+                <input type="number" step="any" x-model="sg.per_member_target" min="1">
+              </div>
+              <div class="form-group" x-show="sg.aggregation === 'sum_field' || sg.aggregation === 'distinct_field'">
+                <label>Data Field (e.g. money_mugged, item)</label>
+                <input type="text" x-model="sg.value_field" placeholder="quantity / money / item">
+              </div>
+            </div>
+
+            <div style="margin-top:0.4rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3rem;">
+                <span class="small muted">Optional Log Data Filters (e.g. item == 206, money_mugged >= 5000000)</span>
+                <button type="button" class="btn btn-ghost btn-sm" @click="addFilter(sIdx)">+ Filter</button>
+              </div>
+              <template x-for="(f, fIdx) in sg.filters" :key="fIdx">
+                <div class="form-row" style="margin-bottom:0.35rem;">
+                  <input type="text" x-model="f.field" placeholder="field (item, money_mugged, target)">
+                  <select x-model="f.op" style="flex:0 0 110px;">
+                    <option value="eq">==</option>
+                    <option value="neq">!=</option>
+                    <option value="gte">&gt;=</option>
+                    <option value="lte">&lt;=</option>
+                    <option value="gt">&gt;</option>
+                    <option value="lt">&lt;</option>
+                    <option value="contains">contains</option>
+                    <option value="in_list">in CSV</option>
+                  </select>
+                  <input type="text" list="torn-item-list" x-model="f.value" placeholder="value / item ID">
+                  <button type="button" class="btn btn-danger btn-sm" style="flex:0 0 auto;" @click="removeFilter(sIdx, fIdx)">✕</button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div class="form-row" style="margin-bottom:0.85rem;">
+        <label class="checkbox-label">
+          <input type="checkbox" name="save_as_template" value="1">
+          <span>Also save to reusable Tile Template Library</span>
+        </label>
+        <input type="text" name="template_category" placeholder="Template tag (e.g. Combat, Crimes, Drugs)">
+      </div>
+
+      <button type="submit" class="btn btn-primary">Save Tile to Event</button>
+    </form>
+  </div>
+
+  {# Right Column: Clone Template + Event Settings #}
+  <div>
+    <div class="card">
+      <h2 style="margin-top:0;">Quick-Add From Tile Template Library</h2>
+      {% if templates.is_empty() %}
+        <p class="small muted">No saved templates yet. Save tiles with the checkbox on the left or manage templates on <a href="/templates">Tile Library</a>.</p>
+      {% else %}
+        <form method="post" action="/events/{{ event.slug }}/tiles/from-template">
+          <div class="form-group">
+            <label>Choose Template</label>
+            <select name="template_id" required>
+              {% for t in templates %}
+                <option value="{{ t.id }}">[{{ t.category_tag }}] {{ t.title }} ({{ t.points }} pts / {{ t.ammo_reward }} ammo)</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Target Row (0-based)</label><input type="number" name="row_idx" value="0" min="0"></div>
+            <div class="form-group"><label>Target Col (0-based)</label><input type="number" name="col_idx" value="0" min="0"></div>
+          </div>
+          <button type="submit" class="btn btn-success btn-sm">Clone Template Onto Board</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Event Settings &amp; Discord Webhooks</h2>
+      <form method="post" action="/events/{{ event.slug }}/manage">
+        <div class="form-group"><label>Title</label><input type="text" name="title" value="{{ event.title }}" required></div>
+        <div class="form-group"><label>Description</label><textarea name="description" rows="2">{{ event.description }}</textarea></div>
+        <div class="form-group"><label>Cash Budget ($)</label><input type="number" name="budget_cash" value="{{ event.budget_cash }}" min="0"></div>
+        <div class="form-group"><label>Discord Public Webhook</label><input type="url" name="discord_public_webhook" value="{{ event.discord_public_webhook }}"></div>
+        <div class="form-group"><label>Discord Staff Review Webhook</label><input type="url" name="discord_staff_webhook" value="{{ event.discord_staff_webhook }}"></div>
+        <div class="form-group">
+          <label class="checkbox-label"><input type="checkbox" name="fog_of_war" value="1" {% if event.fog_of_war != 0 %}checked{% endif %}><span>Fog-of-War in Draft/Setup</span></label>
+        </div>
+        {% if event.is_bingo() %}
+        <div class="form-group">
+          <label class="checkbox-label"><input type="checkbox" name="bingo_lockout" value="1" {% if event.bingo_lockout != 0 %}checked{% endif %}><span>Lockout Mode (exclusive tile claims)</span></label>
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-sm">Update Settings</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+{# Current Tiles Table #}
+<div class="card">
+  <h2 style="margin-top:0;">Configured Tiles ({{ tiles.len() }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Pos</th><th>Title</th><th>Rule Summary</th><th>Pts / Ammo</th><th>Mode</th><th>Action</th></tr>
+      </thead>
+      <tbody>
+        {% for tv in tiles %}
+          <tr>
+            <td class="mono">R{{ tv.tile.row_idx + 1 }}C{{ tv.tile.col_idx + 1 }}</td>
+            <td><strong>{{ tv.tile.title }}</strong><div class="small muted">{{ tv.tile.description }}</div></td>
+            <td class="small">{{ tv.rule_summary }}</td>
+            <td class="small">{{ tv.tile.points }} pts / {{ tv.tile.ammo_reward }} ammo{% if tv.tile.repeatable != 0 %} <span class="badge">Repeatable</span>{% endif %}</td>
+            <td><span class="badge">{{ tv.tile.verification_mode }}</span></td>
+            <td>
+              <form method="post" action="/events/{{ event.slug }}/tiles/{{ tv.tile.id }}/delete" onsubmit="return confirm('Delete tile {{ tv.tile.title }}?');">
+                <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No tiles configured yet. Use the Visual Rule Builder above!</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

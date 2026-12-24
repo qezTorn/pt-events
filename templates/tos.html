@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Torn API ToS &amp; Privacy — {{ app_name }}{% endblock %}
+{% block nav %}
+  {% match user %}
+    {% when Some with (u) %}
+      <a class="nav-link" href="/">Events</a>
+      <a class="nav-link" href="/settings">My API Keys</a>
+    {% when None %}
+      <a class="nav-link" href="/login">Sign In</a>
+  {% endmatch %}
+{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Torn City API Terms of Service &amp; Key Privacy</h1>
+    <p class="muted">{{ app_name }} is built for strict compliance with Torn City's official API rules. Every request is tagged with <code>comment={{ torn_comment }}</code>.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Core Compliance Guarantees</h2>
+  <ul>
+    <li><strong>Read-only &amp; minimal-fetch:</strong> We only call read-only Torn API v2 endpoints and always pass <code>log=&lt;active event log IDs&gt;</code> on <code>v2/user/log</code> so unrelated personal logs are never fetched or persisted.</li>
+    <li><strong>Encryption at rest:</strong> Opt-in event keys are encrypted with AES-256-GCM (fresh random nonce per record), never logged, and never returned to browsers.</li>
+    <li><strong>Full user control &amp; auto-purge:</strong> Players can purge their key in one click from <a href="/settings">My API Keys</a>, and all stored keys for an event are automatically purged when the event is archived.</li>
+    <li><strong>Respectful rate limiting:</strong> Strict rolling per-user and global IP rate caps well below Torn's limits, plus immediate automatic key pause on Torn error codes 2, 10, 13, 16, and 18.</li>
+  </ul>
+</div>
+
+{% let tos = login_tos %}
+{% include "partials/tos_table.html" %}
+{% let tos = tracking_tos %}
+{% include "partials/tos_table.html" %}
+{% let tos = verify_tos %}
+{% include "partials/tos_table.html" %}
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Create Event — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Create New PT Family Event</h1>
+    <p class="muted">Configure a Bingo or Battleship competition. You can add tiles, custom Torn-log goals, and teams on the next screen.</p>
+  </div>
+</div>
+
+<form method="post" action="/manage/events/new" class="card" x-data="{ mode: 'bingo' }">
+  <div class="form-row">
+    <div class="form-group">
+      <label>Event Title</label>
+      <input type="text" name="title" required placeholder="e.g. PT Winter Bingo 2026">
+    </div>
+    <div class="form-group">
+      <label>Game Mode</label>
+      <select name="mode" x-model="mode">
+        <option value="bingo">OSRS-Style Bingo</option>
+        <option value="battleship">OSRS-Style Battleship (Task Board + Hidden Fleets)</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Team Mode</label>
+      <select name="team_mode">
+        <option value="custom">Mixed-Faction Custom Teams</option>
+        <option value="faction_vs_faction">Faction-vs-Faction</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label>Description / Rules Overview</label>
+    <textarea name="description" rows="2" placeholder="Dates, prize pool summary, special rules…"></textarea>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Cash Prize Budget ($)</label>
+      <input type="number" name="budget_cash" value="0" min="0" step="1000000">
+    </div>
+    <div class="form-group">
+      <label class="checkbox-label" style="margin-top:1.6rem;">
+        <input type="checkbox" name="fog_of_war" value="1" checked>
+        <span>Enable Fog-of-War (hide board tiles from players until Live)</span>
+      </label>
+    </div>
+  </div>
+
+  <div x-show="mode === 'bingo'" class="card card-subtle">
+    <h3 style="margin-top:0;">Bingo Settings</h3>
+    <div class="form-row">
+      <div class="form-group"><label>Grid Rows</label><input type="number" name="grid_rows" value="5" min="1" max="10"></div>
+      <div class="form-group"><label>Grid Cols</label><input type="number" name="grid_cols" value="5" min="1" max="10"></div>
+      <div class="form-group"><label>Row Bonus Pts</label><input type="number" name="bingo_row_bonus" value="5" min="0"></div>
+      <div class="form-group"><label>Col Bonus Pts</label><input type="number" name="bingo_col_bonus" value="5" min="0"></div>
+      <div class="form-group"><label>Diagonal Bonus Pts</label><input type="number" name="bingo_diag_bonus" value="10" min="0"></div>
+      <div class="form-group"><label>Blackout Bonus Pts</label><input type="number" name="bingo_blackout_bonus" value="25" min="0"></div>
+    </div>
+    <label class="checkbox-label">
+      <input type="checkbox" name="bingo_lockout" value="1">
+      <span>Lockout Mode (first team to complete a tile claims it exclusively; unchecked = Standard parallel Bingo)</span>
+    </label>
+  </div>
+
+  <div x-show="mode === 'battleship'" x-cloak class="card card-subtle">
+    <h3 style="margin-top:0;">Battleship Settings</h3>
+    <div class="form-row">
+      <div class="form-group"><label>Ocean Grid Size (N×N)</label><input type="number" name="battleship_grid_size" value="10" min="6" max="15"></div>
+      <div class="form-group"><label>Fleet Ship Lengths (CSV)</label><input type="text" name="battleship_fleet_csv" value="5,4,3,3,2"></div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <div class="form-group">
+      <label>Discord Public Announcements Webhook (Optional)</label>
+      <input type="url" name="discord_public_webhook" placeholder="https://discord.com/api/webhooks/...">
+    </div>
+    <div class="form-group">
+      <label>Discord Events Team Review Alerts Webhook (Optional)</label>
+      <input type="url" name="discord_staff_webhook" placeholder="https://discord.com/api/webhooks/...">
+    </div>
+  </div>
+
+  <button type="submit" class="btn btn-primary">Create Draft Event &amp; Open Builder</button>
+</form>
+{% endblock %}

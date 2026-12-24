@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Teams — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Team &amp; Roster Management — {{ event.title }}</h1>
+    <p class="muted">Roster-locked per event: once assigned, teammates remain eligible even if they hop between sister PT factions mid-event.</p>
+  </div>
+  <form method="post" action="/events/{{ event.slug }}/teams/generate-factions">
+    <button type="submit" class="btn btn-success">⚡ Generate Faction-vs-Faction Teams</button>
+  </form>
+</div>
+
+<div class="subnav">
+  <a href="/events/{{ event.slug }}">Board</a>
+  <a href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a href="/events/{{ event.slug }}/audit">Audit Log</a>
+  <a href="/events/{{ event.slug }}/manage">Event Builder</a>
+  <a class="active" href="/events/{{ event.slug }}/teams">Teams</a>
+  <a href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+<div class="grid-2">
+  <div class="card">
+    <h2 style="margin-top:0;">Create Custom Team</h2>
+    <form method="post" action="/events/{{ event.slug }}/teams">
+      <div class="form-row">
+        <div class="form-group"><label>Team Name</label><input type="text" name="name" required placeholder="e.g. Squad Alpha"></div>
+        <div class="form-group" style="flex:0 0 90px;"><label>Color</label><input type="color" name="color" value="#38bdf8" style="height:38px;"></div>
+      </div>
+      <div class="form-group">
+        <label>Linked Faction (Optional)</label>
+        <select name="faction_id">
+          <option value="">None (Mixed-Faction Custom Team)</option>
+          {% for f in factions %}
+            <option value="{{ f.faction_id }}">{{ f.name }} [{{ f.faction_id }}]</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Create Team</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Assign / Move Player</h2>
+    <datalist id="family-roster-list">
+      {% for r in roster %}
+        <option value="{{ r.torn_id }}">{{ r.name }} [{{ r.torn_id }}] — {{ r.faction_name }} (Lvl {{ r.level }})</option>
+      {% endfor %}
+    </datalist>
+    <form method="post" action="/events/{{ event.slug }}/teams/assign">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Team</label>
+          <select name="team_id" required>
+            {% for tw in teams %}
+              <option value="{{ tw.team.id }}">{{ tw.team.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Player Torn ID (searchable family roster)</label>
+          <input type="number" name="torn_id" list="family-roster-list" required placeholder="Type name or Torn ID">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Team Role</label>
+          <select name="team_role">
+            <option value="member">Member</option>
+            <option value="officer">Officer (Can Sync Team &amp; Fire)</option>
+            <option value="captain">Captain (Can Sync Team, Place Fleet &amp; Fire)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Payout Faction (for HQ Cash Vault)</label>
+          <select name="payout_faction_id">
+            <option value="">Auto from Roster</option>
+            {% for f in factions %}
+              <option value="{{ f.faction_id }}">{{ f.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-success btn-sm">Assign Player</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid-2">
+  {% for tw in teams %}
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.6rem;">
+        <h3 style="margin:0;"><span class="team-dot" style="background:{{ tw.team.color }};"></span>{{ tw.team.name }}</h3>
+        <div>
+          <span class="badge">{{ tw.members.len() }} member(s)</span>
+          {% if event.is_battleship() %}
+            <a class="btn btn-ghost btn-sm" href="/events/{{ event.slug }}/ships?team_id={{ tw.team.id }}">Edit Fleet</a>
+          {% endif %}
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Player</th><th>Payout Faction</th><th>Role</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for m in tw.members %}
+              <tr>
+                <td><strong>{{ m.player_name }}</strong> <span class="small muted">[{{ m.torn_id }}]</span></td>
+                <td class="small muted">{{ m.payout_faction_name }}</td>
+                <td>
+                  <form method="post" action="/events/{{ event.slug }}/teams/member-role" style="display:flex;gap:0.25rem;">
+                    <input type="hidden" name="torn_id" value="{{ m.torn_id }}">
+                    <select name="team_role" onchange="this.form.submit()" style="padding:0.2rem 0.4rem;font-size:0.8rem;">
+                      <option value="member" {% if m.team_role == "member" %}selected{% endif %}>member</option>
+                      <option value="officer" {% if m.team_role == "officer" %}selected{% endif %}>officer</option>
+                      <option value="captain" {% if m.team_role == "captain" %}selected{% endif %}>captain</option>
+                    </select>
+                  </form>
+                </td>
+                <td>
+                  <form method="post" action="/events/{{ event.slug }}/teams/member-remove">
+                    <input type="hidden" name="torn_id" value="{{ m.torn_id }}">
+                    <button type="submit" class="btn btn-danger btn-sm">✕</button>
+                  </form>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="4" class="muted small">No players assigned yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% else %}
+    <div class="card muted">No teams yet. Create custom teams above or click Generate Faction-vs-Faction Teams!</div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+<a class="nav-link" href="/">Events</a>
+{% if user.is_events_team() %}
+  <a class="nav-link" href="/manage/events/new">+ New Event</a>
+  <a class="nav-link" href="/templates">Tile Library</a>
+{% endif %}
+{% if user.is_admin() %}
+  <a class="nav-link" href="/admin">Admin</a>
+{% endif %}
+<a class="nav-link" href="/settings">My API Keys</a>
+<a class="nav-link" href="/tos">API ToS</a>
+<span class="badge">{{ user.name }} [{{ user.torn_id }}]</span>
+<form method="post" action="/logout" style="display:inline;">
+  <button type="submit" class="btn btn-ghost btn-sm">Sign Out</button>
+</form>

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Admin Console — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Admin Console</h1>
+    <p class="muted">Manage PT family faction allowlist, Events Team permissions, family roster sync, and Torn public reference catalogs.</p>
+  </div>
+  <span class="badge badge-setup">Torn comment={{ torn_comment }}</span>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+<div class="grid-4" style="margin-bottom:1rem;">
+  <div class="stat-box"><div class="stat-label">Allowed Factions</div><div class="stat-value">{{ factions.len() }}</div></div>
+  <div class="stat-box"><div class="stat-label">Torn Log Types Cached</div><div class="stat-value">{{ log_type_count }}</div><div class="small muted">{{ log_cat_count }} categories</div></div>
+  <div class="stat-box"><div class="stat-label">Torn Items Cached</div><div class="stat-value">{{ item_count }}</div></div>
+  <div class="stat-box"><div class="stat-label">Active Event Keys</div><div class="stat-value">{{ active_keys_total }}</div></div>
+</div>
+
+<div class="grid-2">
+  {# Allowed Factions #}
+  <div class="card">
+    <h2 style="margin-top:0;">PT Family Allowed Factions</h2>
+    <form method="post" action="/admin/factions" style="margin-bottom:1rem;">
+      <div class="form-row">
+        <div class="form-group"><label>Torn Faction ID</label><input type="number" name="faction_id" required placeholder="e.g. 12345"></div>
+        <div class="form-group"><label>Display Name (optional)</label><input type="text" name="name" placeholder="Auto-filled on Sync"></div>
+        <div class="form-group" style="flex:0 0 95px;"><label>Tag</label><input type="text" name="tag" placeholder="PT"></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Add Faction ID</button>
+    </form>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Faction</th><th>Cached Roster</th><th>Last Sync</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for fd in factions %}
+            <tr>
+              <td><strong>{{ fd.f.name }}</strong> <span class="small muted">[{{ fd.f.faction_id }}]</span></td>
+              <td>{{ fd.cached_members }} members</td>
+              <td class="small muted">{{ fd.synced_str }}</td>
+              <td>
+                <form method="post" action="/admin/factions/{{ fd.f.faction_id }}/delete" onsubmit="return confirm('Remove faction {{ fd.f.name }} from allowlist?');">
+                  <button type="submit" class="btn btn-danger btn-sm">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="muted">No factions configured yet. Add your PT family faction IDs above!</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# Public Torn Catalog & Roster Sync #}
+  <div class="card">
+    <h2 style="margin-top:0;">Sync Public Torn Catalogs &amp; Family Rosters</h2>
+    <p class="small muted">
+      {% if has_service_key %}
+        Using configured <strong>Public service key</strong> from <code>config.toml</code> (you can still override below for a one-time sync).
+      {% else %}
+        No Public service key set in <code>config.toml</code>. Paste any <strong>Public-access</strong> Torn key below for a one-time sync (never stored).
+      {% endif %}
+    </p>
+    <form method="post" action="/admin/catalogs/sync" style="margin-bottom:1rem;">
+      <div class="form-group">
+        <label>Public Torn API Key {% if has_service_key %}(Optional override){% else %}(Required for one-time sync){% endif %}</label>
+        <input type="password" name="public_api_key" maxlength="16" autocomplete="off" placeholder="Public Torn API key (never stored)">
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary btn-sm">Sync Torn Log Types &amp; Items</button>
+        <button type="submit" formaction="/admin/factions/sync-rosters" class="btn btn-success btn-sm">Sync Family Faction Rosters</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{# User Role Management #}
+<div class="card">
+  <h2 style="margin-top:0;">User Roles (Events Team &amp; Admins)</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Player</th><th>Faction</th><th>Role</th><th>Change Role</th></tr></thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td><strong>{{ u.name }}</strong> <span class="small muted">[{{ u.torn_id }}]</span></td>
+            <td class="small muted">{{ u.faction_name }}</td>
+            <td><span class="badge {% if u.role == "admin" %}badge-danger{% else if u.role == "events_team" %}badge-setup{% endif %}">{{ u.role }}</span></td>
+            <td>
+              <form method="post" action="/admin/users/role" style="display:flex;gap:0.4rem;align-items:center;">
+                <input type="hidden" name="torn_id" value="{{ u.torn_id }}">
+                <select name="role" style="width:auto;padding:0.25rem 0.5rem;font-size:0.85rem;">
+                  <option value="player" {% if u.role == "player" %}selected{% endif %}>player</option>
+                  <option value="events_team" {% if u.role == "events_team" %}selected{% endif %}>events_team</option>
+                  <option value="admin" {% if u.role == "admin" %}selected{% endif %}>admin</option>
+                </select>
+                <button type="submit" class="btn btn-sm">Save</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

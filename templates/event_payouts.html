@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Payouts &amp; HQ Accounting — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Payouts &amp; Per-Faction HQ Accounting — {{ event.title }}</h1>
+    <p class="muted">Multi-staff concurrent-safe Claim → Pay → Verify ledger. Cash obligations are grouped by recipient faction for per-faction HQ vault transfers.</p>
+  </div>
+  <a class="btn btn-success btn-sm" href="/events/{{ event.slug }}/payouts/export-hq.csv">⬇ Export All HQ Cash CSV</a>
+</div>
+
+<div class="subnav">
+  <a href="/events/{{ event.slug }}">Board</a>
+  <a href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a href="/events/{{ event.slug }}/audit">Audit Log</a>
+  <a href="/events/{{ event.slug }}/manage">Event Builder</a>
+  <a href="/events/{{ event.slug }}/teams">Teams</a>
+  <a class="active" href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+{# Financial Accounting Summary #}
+<div class="grid-4" style="margin-bottom:1rem;">
+  <div class="stat-box"><div class="stat-label">Cash Budget</div><div class="stat-value">{{ budget_fmt }}</div></div>
+  <div class="stat-box"><div class="stat-label">Total Awarded</div><div class="stat-value">{{ awarded_fmt }}</div></div>
+  <div class="stat-box">
+    <div class="stat-label">Remaining Budget</div>
+    <div class="stat-value" style="color:{% if over_budget %}var(--danger){% else %}var(--success){% endif %};">{{ remaining_fmt }}</div>
+  </div>
+  <div class="stat-box"><div class="stat-label">Cash Paid / Unclaimed</div><div class="stat-value">{{ paid_fmt }}</div><div class="small muted">Claimed: {{ claimed_fmt }} · Open: {{ unclaimed_fmt }}</div></div>
+</div>
+
+{# Per-Faction HQ Cash Buckets #}
+<div class="card">
+  <h2 style="margin-top:0;">Per-Faction HQ Cash Obligations</h2>
+  <p class="small muted">Each faction leader handles cash vault transfers for their own faction in HQ. Click a faction to filter the ledger or export its HQ CSV.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Faction</th><th>Recipients</th><th>Total Cash</th><th>Open</th><th>Claimed</th><th>Paid</th><th>HQ Export</th></tr></thead>
+      <tbody>
+        {% for b in faction_buckets %}
+          <tr>
+            <td><strong>{{ b.faction_name }}</strong></td>
+            <td>{{ b.row_count }}</td>
+            <td><strong>{{ b.total_cash_fmt }}</strong></td>
+            <td class="small">{{ b.unclaimed_cash_fmt }}</td>
+            <td class="small">{{ b.claimed_cash_fmt }}</td>
+            <td class="small" style="color:var(--success);">{{ b.paid_cash_fmt }}</td>
+            <td>
+              {% match b.faction_id %}
+                {% when Some with (fid) %}
+                  <a class="btn btn-ghost btn-sm" href="/events/{{ event.slug }}/payouts?faction_id={{ fid }}">Filter</a>
+                  <a class="btn btn-primary btn-sm" href="/events/{{ event.slug }}/payouts/export-hq.csv?faction_id={{ fid }}">HQ CSV</a>
+                {% when None %}
+                  <span class="small muted">Unassigned</span>
+              {% endmatch %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="muted">No cash payouts allocated yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2">
+  {# Allocate Prize Form #}
+  <div class="card" x-data="{ scope: 'team_split', asset: 'cash' }">
+    <h2 style="margin-top:0;">Allocate Prize(s)</h2>
+    <datalist id="payout-item-list">
+      {% for it in items %}<option value="{{ it.id }}">{{ it.name }} (#{{ it.id }})</option>{% endfor %}
+    </datalist>
+    <form method="post" action="/events/{{ event.slug }}/payouts">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Allocation Scope</label>
+          <select name="scope" x-model="scope">
+            <option value="team_split">Auto-Split Evenly Across Team</option>
+            <option value="individual">Single Player Award</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Asset Type</label>
+          <select name="asset_type" x-model="asset">
+            <option value="cash">Torn Cash ($ via HQ)</option>
+            <option value="item">Torn Item (Auto-Verifiable)</option>
+            <option value="custom">Custom Prize</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group" x-show="scope === 'team_split'">
+        <label>Winning Team</label>
+        <select name="team_id">
+          {% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group" x-show="scope === 'individual'" x-cloak>
+        <label>Recipient Player</label>
+        <select name="recipient_torn_id">
+          {% for m in members %}
+            <option value="{{ m.torn_id }}">{{ m.player_name }} [{{ m.torn_id }}] ({{ m.payout_faction_name }})</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-group" x-show="asset === 'cash'">
+        <label x-text="scope === 'team_split' ? 'Total Team Cash Pool ($ — split evenly)' : 'Cash Amount ($)'"></label>
+        <input type="number" name="cash_amount" value="10000000" min="0" step="1000000">
+      </div>
+      <div class="form-row" x-show="asset === 'item'" x-cloak>
+        <div class="form-group"><label>Torn Item ID</label><input type="number" name="item_id" list="payout-item-list" placeholder="e.g. 206 (Xanax)"></div>
+        <div class="form-group"><label x-text="scope === 'team_split' ? 'Total Pool Qty' : 'Quantity'"></label><input type="number" name="item_qty" value="1" min="1"></div>
+      </div>
+      <div class="form-group" x-show="asset === 'custom'" x-cloak>
+        <label>Custom Prize Description</label>
+        <input type="text" name="custom_label" placeholder="e.g. 1× Donator Pack">
+      </div>
+      <div class="form-group">
+        <label>Reason / Award Label</label>
+        <input type="text" name="reason" required placeholder="e.g. 1st Place Bingo Split / MVP">
+      </div>
+      <button type="submit" class="btn btn-primary">Add to Payout Ledger</button>
+    </form>
+  </div>
+
+  {# On-Demand Torn Item-Send Verifier #}
+  <div class="card">
+    <h2 style="margin-top:0;">Verify Sent Item Prizes via Torn Logs</h2>
+    <p class="small muted">
+      Verified items: <strong>{{ verified_item_rows }} / {{ total_item_rows }}</strong>.
+      Paste a Custom <code>user:log</code> key to match your Torn item-send logs against unpaid item rows. <strong>Your key is used once and immediately discarded.</strong>
+    </p>
+    <div style="margin-bottom:0.65rem;">
+      <a class="btn btn-success btn-sm" href="{{ verify_key_url }}" target="_blank" rel="noopener noreferrer">
+        Create One-Time Custom Key (user:log only) ↗
+      </a>
+    </div>
+    <form method="post" action="/events/{{ event.slug }}/payouts/verify-items">
+      <div class="form-group">
+        <label>Events Team Custom API Key (<code>user:log</code>, never stored)</label>
+        <input type="password" name="staff_api_key" maxlength="16" minlength="16" required autocomplete="off" placeholder="16-character Torn key">
+      </div>
+      <button type="submit" class="btn btn-success btn-sm">Scan My Item-Send Logs &amp; Auto-Verify</button>
+    </form>
+    {% let tos = verify_tos %}
+    {% include "partials/tos_table.html" %}
+  </div>
+</div>
+
+{# Full Payout Ledger #}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;">
+    <h2 style="margin:0;">Payout Ledger ({{ payouts.len() }})</h2>
+    <a class="btn btn-ghost btn-sm" href="/events/{{ event.slug }}/payouts">Clear Faction Filter</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Status</th><th>Recipient &amp; Faction</th><th>Prize</th><th>Reason</th><th>Staff</th><th>Actions</th></tr>
+      </thead>
+      <tbody>
+        {% for pd in payouts %}
+          <tr>
+            <td>
+              <span class="badge {% if pd.row.status == "verified" || pd.row.status == "paid" %}badge-live{% else if pd.row.status == "claimed" %}badge-setup{% else if pd.row.status == "cancelled" %}badge-danger{% else %}badge-warn{% endif %}">{{ pd.row.status }}</span>
+              {% if !pd.row.payment_ref.is_empty() %}
+                <div class="small mono muted" title="Verification / HQ Reference">{{ pd.row.payment_ref }}</div>
+              {% endif %}
+            </td>
+            <td><strong>{{ pd.row.recipient_name }}</strong> <span class="small muted">[{{ pd.row.recipient_torn_id }}]</span><div class="small muted">{{ pd.row.recipient_faction_name }}</div></td>
+            <td><strong>{{ pd.amount_display }}</strong></td>
+            <td class="small">{{ pd.row.reason }}</td>
+            <td class="small muted">Claimed: {{ pd.claimed_by_name }}<br>Paid: {{ pd.paid_by_name }}</td>
+            <td>
+              <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                {% if pd.can_claim %}
+                  <form method="post" action="/events/{{ event.slug }}/payouts/{{ pd.row.id }}/action">
+                    <input type="hidden" name="action" value="claim">
+                    <button type="submit" class="btn btn-primary btn-sm">Claim</button>
+                  </form>
+                {% endif %}
+                {% if pd.can_pay %}
+                  <form method="post" action="/events/{{ event.slug }}/payouts/{{ pd.row.id }}/action" style="display:flex;gap:0.25rem;">
+                    <input type="text" name="payment_ref" placeholder="HQ batch / ref" style="width:110px;padding:0.25rem 0.4rem;font-size:0.78rem;">
+                    {% if pd.row.asset_type == "cash" %}
+                      <button type="submit" name="action" value="mark_paid_hq" class="btn btn-success btn-sm">Paid (HQ)</button>
+                    {% else %}
+                      <button type="submit" name="action" value="mark_paid_manual" class="btn btn-success btn-sm">Mark Paid</button>
+                    {% endif %}
+                  </form>
+                {% endif %}
+                {% if pd.can_unclaim %}
+                  <form method="post" action="/events/{{ event.slug }}/payouts/{{ pd.row.id }}/action">
+                    <input type="hidden" name="action" value="unclaim">
+                    <button type="submit" class="btn btn-ghost btn-sm">Release</button>
+                  </form>
+                {% endif %}
+                {% if pd.can_cancel %}
+                  <form method="post" action="/events/{{ event.slug }}/payouts/{{ pd.row.id }}/action" onsubmit="return confirm('Cancel this payout row?');">
+                    <input type="hidden" name="action" value="cancel">
+                    <button type="submit" class="btn btn-danger btn-sm">Cancel</button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No payouts added yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

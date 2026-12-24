@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Tile Template Library — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Reusable Tile Template Library</h1>
+    <p class="muted">Build Torn-log goal presets once and clone them onto any future Bingo or Battleship event in one click.</p>
+  </div>
+</div>
+
+<datalist id="torn-logtype-list">
+  {% for lt in log_types %}
+    <option value="{{ lt.id }}">[{{ lt.category_title }}] {{ lt.title }} (#{{ lt.id }})</option>
+  {% endfor %}
+</datalist>
+<datalist id="torn-item-list">
+  {% for it in items %}
+    <option value="{{ it.id }}">{{ it.name }} (#{{ it.id }})</option>
+  {% endfor %}
+</datalist>
+
+<div class="card" x-data="goalRuleBuilder()">
+  <h2 style="margin-top:0;">Create Reusable Template</h2>
+  <form method="post" action="/templates">
+    <input type="hidden" name="rule_json" :value="toRuleJson()">
+    <div class="form-row">
+      <div class="form-group"><label>Title</label><input type="text" name="title" required placeholder="e.g. City Find Rare Item"></div>
+      <div class="form-group"><label>Category Tag</label><input type="text" name="category_tag" value="General" placeholder="Combat / Crimes / Drugs / City"></div>
+      <div class="form-group"><label>Default Points</label><input type="number" name="points" value="10" min="0"></div>
+      <div class="form-group"><label>Default Ammo</label><input type="number" name="ammo_reward" value="1" min="0"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Description</label><input type="text" name="description"></div>
+      <div class="form-group">
+        <label>Verification</label>
+        <select name="verification_mode">
+          <option value="hybrid">Hybrid</option>
+          <option value="auto">Auto Only</option>
+          <option value="manual">Manual Only</option>
+        </select>
+      </div>
+      <label class="checkbox-label" style="margin-top:1.2rem;"><input type="checkbox" name="repeatable" value="1"><span>Repeatable</span></label>
+    </div>
+
+    <div class="card card-subtle">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+        <strong>Goal Rule Definition</strong>
+        <button type="button" class="btn btn-sm" @click="addSubgoal()">+ Sub-Goal</button>
+      </div>
+      <template x-for="(sg, sIdx) in subgoals" :key="sIdx">
+        <div class="form-row" style="margin-bottom:0.5rem;">
+          <input type="text" x-model="sg.label" placeholder="Goal Label">
+          <input type="text" list="torn-logtype-list" x-model="sg.log_type_id" placeholder="Torn Log Type ID">
+          <select x-model="sg.aggregation">
+            <option value="count">Team Count</option>
+            <option value="sum_field">Sum Field</option>
+            <option value="single_match">Single Drop</option>
+            <option value="distinct_members">Distinct Members</option>
+            <option value="distinct_field">Distinct Field</option>
+          </select>
+          <input type="number" step="any" x-model="sg.target" placeholder="Target">
+          <button type="button" class="btn btn-ghost btn-sm" @click="addFilter(sIdx)">+ Filter</button>
+        </div>
+      </template>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Save to Library</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Saved Templates ({{ templates.len() }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tag</th><th>Title</th><th>Rule Summary</th><th>Defaults</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for td in templates %}
+          <tr>
+            <td><span class="badge">{{ td.tmpl.category_tag }}</span></td>
+            <td><strong>{{ td.tmpl.title }}</strong><div class="small muted">{{ td.tmpl.description }}</div></td>
+            <td class="small">{{ td.rule_summary }}</td>
+            <td class="small">{{ td.tmpl.points }} pts · {{ td.tmpl.ammo_reward }} ammo</td>
+            <td>
+              <form method="post" action="/templates/{{ td.tmpl.id }}/delete">
+                <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="muted">No saved templates yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

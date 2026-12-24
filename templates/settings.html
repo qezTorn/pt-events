@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}My API Keys &amp; Privacy — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>My Stored Event API Keys</h1>
+    <p class="muted">You have full control over every opt-in event tracking key. Revoking permanently deletes the encrypted key from our database immediately.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Active Event Keys</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>Key Preview</th>
+          <th>Access Type</th>
+          <th>Status</th>
+          <th>Last Sync</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for k in keys %}
+          <tr>
+            <td><a href="/events/{{ k.event_slug }}"><strong>{{ k.event_title }}</strong></a> <span class="badge">{{ k.event_status }}</span></td>
+            <td class="mono">••••••••••••{{ k.key_last4 }}</td>
+            <td>{{ k.access_type }}</td>
+            <td>
+              {% if k.status == "active" %}
+                <span class="badge badge-live">Active</span>
+              {% else %}
+                <span class="badge badge-danger">{{ k.status }}</span>
+                <div class="small muted">{{ k.last_error_msg }}</div>
+              {% endif %}
+            </td>
+            <td class="small muted">{{ k.last_sync_str }}</td>
+            <td>
+              <form method="post" action="/settings/keys/{{ k.event_id }}/revoke" onsubmit="return confirm('Permanently purge your API key for {{ k.event_title }}?');">
+                <button type="submit" class="btn btn-danger btn-sm">Revoke &amp; Purge</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No API keys are currently stored for your account. (Your sign-in key is never stored.)</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% include "partials/tos_table.html" %}
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Sign In — {{ app_name }}{% endblock %}
+{% block nav %}
+  <a class="nav-link" href="/tos">Torn API ToS &amp; Privacy</a>
+{% endblock %}
+{% block content %}
+<div style="max-width:760px;margin:2rem auto;">
+  <div class="card">
+    <span class="badge badge-setup">{{ family_name }}</span>
+    <h1 style="margin:0.5rem 0 0.25rem 0;">Sign in with Torn API Key</h1>
+    <p class="muted">
+      Use a least-privilege <strong>Public</strong> or <strong>Custom (<code>user:basic</code>)</strong> key to verify your Torn identity and PT family membership.
+      <strong>Your sign-in key is never stored on disk.</strong>
+    </p>
+
+    {% match error %}
+      {% when Some with (err) %}
+        <div class="alert alert-danger">{{ err }}</div>
+      {% when None %}
+    {% endmatch %}
+
+    <div style="margin:1rem 0;">
+      <a class="btn btn-success" href="{{ custom_key_url }}" target="_blank" rel="noopener noreferrer">
+        1. Create Least-Privilege Login Key on Torn (user:basic only) ↗
+      </a>
+    </div>
+
+    <form method="post" action="/login">
+      <div class="form-group">
+        <label for="api_key">2. Paste your 16-character Torn API Key</label>
+        <input type="password" id="api_key" name="api_key" maxlength="16" minlength="16" required placeholder="16-character Torn API key" autocomplete="off">
+      </div>
+      <button type="submit" class="btn btn-primary">Verify Identity &amp; Sign In</button>
+    </form>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.35rem 0;">
+    {% include "partials/tos_table.html" %}
+  </div>
+</div>
+{% endblock %}

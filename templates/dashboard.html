@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Events — {{ app_name }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ family_name }} Events</h1>
+    <p class="muted">OSRS-style Bingo &amp; Battleship faction family competitions with strict Torn API v2 compliance.</p>
+  </div>
+  {% if user.is_events_team() %}
+    <div style="display:flex;gap:0.5rem;">
+      <a class="btn btn-primary" href="/manage/events/new">+ Create Event</a>
+      <a class="btn btn-ghost" href="/templates">Tile Library</a>
+    </div>
+  {% endif %}
+</div>
+
+{% if !paused_key_alerts.is_empty() %}
+  <div class="alert alert-danger">
+    <strong>Action Needed — Paused API Key(s):</strong>
+    {% for (slug, title, code, msg) in paused_key_alerts %}
+      <div>
+        Your tracking key for <a href="/events/{{ slug }}"><strong>{{ title }}</strong></a> was automatically paused (Torn Error {{ code }}: {{ msg }}). Please re-link or revoke it.
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
+
+<section style="margin-bottom:1.5rem;">
+  <h2>Live Events</h2>
+  {% if live_events.is_empty() %}
+    <div class="card card-subtle muted">No events are live right now.</div>
+  {% else %}
+    <div class="grid-2">
+      {% for ev in live_events %}
+        <div class="card card-success">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+            <span class="badge badge-live">LIVE</span>
+            <span class="badge">{{ ev.mode }}</span>
+          </div>
+          <h3 style="margin:0.55rem 0 0.25rem 0;"><a href="/events/{{ ev.slug }}">{{ ev.title }}</a></h3>
+          <p class="small muted">{{ ev.description }}</p>
+          <a class="btn btn-primary btn-sm" href="/events/{{ ev.slug }}">Open Board →</a>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+
+<section style="margin-bottom:1.5rem;">
+  <h2>Upcoming &amp; Setup</h2>
+  {% if upcoming_events.is_empty() %}
+    <div class="card card-subtle muted">No upcoming events in setup.</div>
+  {% else %}
+    <div class="grid-2">
+      {% for ev in upcoming_events %}
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+            <span class="badge badge-setup">{{ ev.status }}</span>
+            <span class="badge">{{ ev.mode }}</span>
+          </div>
+          <h3 style="margin:0.55rem 0 0.25rem 0;"><a href="/events/{{ ev.slug }}">{{ ev.title }}</a></h3>
+          <p class="small muted">{{ ev.description }}</p>
+          <div style="display:flex;gap:0.5rem;">
+            <a class="btn btn-sm" href="/events/{{ ev.slug }}">View / Opt In</a>
+            {% if user.is_events_team() %}
+              <a class="btn btn-ghost btn-sm" href="/events/{{ ev.slug }}/manage">Manage</a>
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+
+{% if !other_events.is_empty() %}
+<section>
+  <h2>Audit, Payouts &amp; Archive</h2>
+  <div class="table-wrap card">
+    <table>
+      <thead>
+        <tr><th>Event</th><th>Mode</th><th>Status</th><th>Action</th></tr>
+      </thead>
+      <tbody>
+        {% for ev in other_events %}
+          <tr>
+            <td><strong>{{ ev.title }}</strong></td>
+            <td><span class="badge">{{ ev.mode }}</span></td>
+            <td><span class="badge">{{ ev.status }}</span></td>
+            <td>
+              <a class="btn btn-sm" href="/events/{{ ev.slug }}">View</a>
+              {% if user.is_events_team() %}
+                <a class="btn btn-ghost btn-sm" href="/events/{{ ev.slug }}/payouts">Payouts</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

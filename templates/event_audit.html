@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Audit Log — {{ event.title }}{% endblock %}
+{% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Immutable Audit Log — {{ event.title }}</h1>
+    <p class="muted">Complete transparency for lifecycle changes, roster edits, manual overrides, privacy/key purges, and financial payouts.</p>
+  </div>
+</div>
+
+<div class="subnav">
+  <a href="/events/{{ event.slug }}">Board</a>
+  <a href="/events/{{ event.slug }}/proofs">Proofs &amp; Overrides</a>
+  <a class="active" href="/events/{{ event.slug }}/audit">Audit Log</a>
+  {% if user.is_events_team() %}
+    <a href="/events/{{ event.slug }}/manage">Event Builder</a>
+    <a href="/events/{{ event.slug }}/teams">Teams</a>
+    <a href="/events/{{ event.slug }}/payouts">Payouts &amp; HQ</a>
+  {% endif %}
+</div>
+
+<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:1rem;">
+  <a class="btn btn-sm {% if active_category.is_empty() %}btn-primary{% else %}btn-ghost{% endif %}" href="/events/{{ event.slug }}/audit">All</a>
+  {% for cat in ["lifecycle", "roster", "progress", "ammo", "proof", "payout", "privacy"] %}
+    <a class="btn btn-sm {% if active_category == cat.to_string() %}btn-primary{% else %}btn-ghost{% endif %}" href="/events/{{ event.slug }}/audit?category={{ cat }}">{{ cat }}</a>
+  {% endfor %}
+</div>
+
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Time (TCT)</th><th>Category</th><th>Actor</th><th>Action</th><th>Summary</th></tr></thead>
+    <tbody>
+      {% for e in entries %}
+        <tr>
+          <td class="small mono muted">{{ e.created_str }}</td>
+          <td><span class="badge">{{ e.row.category }}</span></td>
+          <td><strong>{{ e.row.actor_name }}</strong> <span class="small muted">[{{ e.row.actor_torn_id }}]</span></td>
+          <td class="mono small">{{ e.row.action }}</td>
+          <td class="small">{{ e.row.target_summary }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">No audit entries recorded for this filter yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
