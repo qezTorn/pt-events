@@ -286,3 +286,103 @@ pub async fn logout(
     );
     Ok(resp)
 }
+
+#[derive(Deserialize)]
+pub struct TokenLoginForm {
+    pub automation_token: String,
+}
+
+/// Optional browser sign-in using an Admin-issued PT Events Automation Token (`pte_...`)
+/// ONLY if that token was explicitly granted the `web_login` scope. Zero Torn API keys involved!
+pub async fn token_login_submit(
+    State(state): State<AppState>,
+    Form(form): Form<TokenLoginForm>,
+) -> AppResult<Response> {
+    let raw = form.automation_token.trim();
+    if !raw.starts_with("pte_") {
+        return render_login_error(
+            &state,
+            "Invalid automation token format (must start with pte_).",
+        );
+    }
+
+    let token_hash = hash_session_token(raw);
+    let now = chrono::Utc::now().timestamp();
+    let token: Option<crate::domain::models::ApiTokenRow> = sqlx::query_as(
+        r#"SELECT id, name, token_prefix, scopes, created_by_torn_id, last_used_at, expires_at, revoked_at, created_at
+           FROM api_tokens
+           WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"#,
+    )
+    .bind(&token_hash)
+    .bind(now)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some(tok) = token else {
+        return render_login_error(
+            &state,
+            "Automation token is invalid, expired, or has been revoked.",
+        );
+    };
+    if !tok.has_scope("web_login") {
+        return render_login_error(
+            &state,
+            "That automation token does not have the `web_login` scope. Use it via Authorization: Bearer on /api/v1/* or issue a token with web_login enabled.",
+        );
+    }
+
+    let owner_name: String =
+        sqlx::query_scalar("SELECT name FROM users WHERE torn_id = ?")
+            .bind(tok.created_by_torn_id)
+            .fetch_optional(&state.pool)
+            .await?
+            .unwrap_or_else(|| format!("Admin #{}", tok.created_by_torn_id));
+
+    let (raw_session, session_hash) = generate_session_token();
+    let ttl_secs = 24 * 3600; // Shorter 24h session for token logins
+    let expires_at = now + ttl_secs;
+
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, torn_id, expires_at, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&session_hash)
+    .bind(tok.created_by_torn_id)
+    .bind(expires_at)
+    .bind(now)
+    .bind(now)
+    .execute(&state.pool)
+    .await?;
+
+    let _ = sqlx::query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(tok.id)
+        .execute(&state.pool)
+        .await;
+
+    let _ = crate::db::record_audit(
+        &state.pool,
+        None,
+        tok.created_by_torn_id,
+        &owner_name,
+        "admin",
+        "token_web_login",
+        &format!("Browser session created via automation token '{}' ({}…)", tok.name, tok.token_prefix),
+        serde_json::json!({ "token_id": tok.id, "token_name": tok.name }),
+    )
+    .await;
+
+    let secure_attr = if state.cfg.server.behind_https_proxy {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{SESSION_COOKIE_NAME}={raw_session}; HttpOnly; SameSite=Lax; Path=/; Max-Age={ttl_secs}{secure_attr}"
+    );
+    let mut resp = Redirect::to("/templates").into_response();
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|e| AppError::Internal(e.into()))?,
+    );
+    Ok(resp)
+}

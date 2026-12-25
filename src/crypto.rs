@@ -64,6 +64,17 @@ pub fn hash_session_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Generates a scoped PT Events Automation / Bot bearer token (`pte_<64 hex chars>`),
+/// returning `(raw_token_shown_once, safe_prefix, sha256_hash_for_db)`.
+pub fn generate_api_token() -> (String, String, String) {
+    let mut raw = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut raw);
+    let token = format!("pte_{}", hex::encode(raw));
+    let prefix = token.chars().take(12).collect();
+    let hash = hash_session_token(&token);
+    (token, prefix, hash)
+}
+
 /// Returns a safe masked preview (last 4 characters) of a Torn API key.
 pub fn key_last4(key: &str) -> String {
     let trimmed = key.trim();

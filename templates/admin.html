@@ -12,6 +12,18 @@
 
 {% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
 {% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+{% match new_token %}
+  {% when Some with (tok) %}
+    <div class="alert alert-warn">
+      <strong>Copy Your New Automation Token Now (Shown Only Once):</strong>
+      <div class="mono" style="margin:0.45rem 0;padding:0.55rem 0.75rem;background:#090d12;border:1px solid var(--warn);border-radius:6px;word-break:break-all;">{{ tok }}</div>
+      <div class="small">
+        Example REST check:
+        <code class="mono">curl -H "Authorization: Bearer {{ tok }}" {{ public_base_url }}/api/v1/me</code>
+      </div>
+    </div>
+  {% when None %}
+{% endmatch %}
 
 <div class="grid-4" style="margin-bottom:1rem;">
   <div class="stat-box"><div class="stat-label">Allowed Factions</div><div class="stat-value">{{ factions.len() }}</div></div>
@@ -103,6 +115,62 @@
               </form>
             </td>
           </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{# Automation & Bot API Tokens (/api/v1/* — Zero Torn API Key Exposure) #}
+<div class="card">
+  <h2 style="margin-top:0;">Automation &amp; Bot Tokens (<code>/api/v1/*</code>)</h2>
+  <p class="small muted">
+    Issue scoped PT Events bearer tokens (<code>pte_…</code>) for AI assistants, tile-seeding scripts, or your future Discord bot—<strong>without ever sharing a Torn API key</strong>.
+    Tokens can never access any player's stored Torn API keys and can be revoked in one click.
+  </p>
+
+  <form method="post" action="/admin/tokens" class="card card-subtle" style="margin-bottom:1rem;">
+    <div class="form-row">
+      <div class="form-group">
+        <label>Token Label</label>
+        <input type="text" name="name" required placeholder="e.g. Antigravity Tile Seeder / PT Discord Bot">
+      </div>
+      <div class="form-group" style="flex:0 0 160px;">
+        <label>Expires In (Days, blank = never)</label>
+        <input type="number" name="expires_days" min="1" placeholder="e.g. 30">
+      </div>
+    </div>
+    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:0.8rem;">
+      <label class="checkbox-label"><input type="checkbox" name="scope_catalogs_read" value="1" checked><span><code>catalogs:read</code> (search synced Torn log types &amp; items)</span></label>
+      <label class="checkbox-label"><input type="checkbox" name="scope_templates_read" value="1" checked><span><code>templates:read</code> (read/export Tile Library)</span></label>
+      <label class="checkbox-label"><input type="checkbox" name="scope_templates_write" value="1" checked><span><code>templates:write</code> (populate/edit Tile Library)</span></label>
+      <label class="checkbox-label"><input type="checkbox" name="scope_web_login" value="1"><span><code>web_login</code> (optional: allow browser sign-in via /login)</span></label>
+    </div>
+    <button type="submit" class="btn btn-primary btn-sm">Generate Scoped Token</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Label</th><th>Prefix</th><th>Scopes</th><th>Last Used</th><th>Expires</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for tk in tokens %}
+          <tr>
+            <td><strong>{{ tk.row.name }}</strong> {% if tk.is_revoked %}<span class="badge badge-danger">Revoked</span>{% else %}<span class="badge badge-live">Active</span>{% endif %}</td>
+            <td class="mono small">{{ tk.row.token_prefix }}…</td>
+            <td class="mono small">{{ tk.row.scopes }}</td>
+            <td class="small muted">{{ tk.last_used_str }}</td>
+            <td class="small muted">{{ tk.expires_str }}</td>
+            <td>
+              {% if !tk.is_revoked %}
+                <form method="post" action="/admin/tokens/{{ tk.row.id }}/revoke" onsubmit="return confirm('Revoke token {{ tk.row.name }} immediately?');">
+                  <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
+                </form>
+              {% else %}
+                <span class="small muted">Revoked</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No automation tokens created yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>

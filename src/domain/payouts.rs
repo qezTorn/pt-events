@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use crate::domain::models::PayoutRow;
 use crate::torn::types::TornLogEntry;
 
-/// Standard Torn log type IDs for sending items to another player (`4103` = Item send, `4102` = Item send/receive variants).
-pub const TORN_ITEM_SEND_LOG_IDS: &[i64] = &[4102, 4103];
+/// Official Torn log type ID for sending items to another player (`4102` = Item send; `4103` is Item receive).
+pub const TORN_ITEM_SEND_LOG_IDS: &[i64] = &[4102];
 
 #[derive(Debug, Clone, Default)]
 pub struct FactionCashBucket {

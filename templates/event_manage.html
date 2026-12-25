@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <h1>Event Builder — {{ event.title }}</h1>
-    <p class="muted">Lifecycle controls, visual Torn-log goal builder, and tile layout.</p>
+    <p class="muted">Lifecycle controls, multi-select Library Board Composer (with live weight balance), and Recipe-First Tile Builder.</p>
   </div>
   <span class="badge badge-setup">Status: {{ event.status }}</span>
 </div>
@@ -21,6 +21,14 @@
 
 {% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
 {% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+{# Board Balance & Weight Strip #}
+<div class="grid-4" style="margin-bottom:1rem;">
+  <div class="stat-box"><div class="stat-label">Tiles Placed</div><div class="stat-value">{{ tiles.len() }}</div></div>
+  <div class="stat-box"><div class="stat-label">Total Board Weight</div><div class="stat-value">{{ total_board_weight }}</div><div class="small muted">PT Battleship goal: ~150 weight</div></div>
+  <div class="stat-box"><div class="stat-label">Total One-Time Ammo</div><div class="stat-value">{{ total_board_ammo }}</div><div class="small muted">Across current task board</div></div>
+  <div class="stat-box"><div class="stat-label">Total Bingo Tile Pts</div><div class="stat-value">{{ total_board_points }}</div><div class="small muted">{{ active_keys_count }} player key(s) stored</div></div>
+</div>
 
 {# Lifecycle Control Bar #}
 <div class="card card-subtle">
@@ -55,33 +63,94 @@
   {% endfor %}
 </datalist>
 
+{# Multi-Select Library -> Board Composer #}
+<textarea id="composer-templates-json" style="display:none;">{{ templates_composer_json }}</textarea>
+<div class="card"
+     x-data="boardComposer({{ total_board_weight }}, JSON.parse(document.getElementById('composer-templates-json').value))">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem;">
+    <div>
+      <h2 style="margin:0;">Board Composer — Multi-Select from Tile Library</h2>
+      <span class="small muted">Check tiles to batch-drop onto open board slots, auto-scaling <code>×team</code> templates!</span>
+    </div>
+    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+      <span class="badge badge-setup">Selected: <span x-text="selectedIds.length"></span> tiles (+<span x-text="selectedWeight()"></span> weight / +<span x-text="selectedAmmo()"></span> ammo)</span>
+      <span class="badge badge-live">Projected Board Weight: <span x-text="projectedWeight()"></span></span>
+    </div>
+  </div>
+
+  {% if templates.is_empty() %}
+    <p class="small muted">Your Tile Library is empty! Visit <a href="/templates"><strong>Tile Library</strong></a> and click <strong>⚡ Load PT Starter Pack</strong> first.</p>
+  {% else %}
+    <div class="form-row" style="margin-bottom:0.65rem;">
+      <input type="text" x-model="search" placeholder="Search library by title or category…">
+      <button type="button" class="btn btn-ghost btn-sm" style="flex:0 0 auto;" @click="selectAllVisible()">Select All Shown</button>
+      <button type="button" class="btn btn-ghost btn-sm" style="flex:0 0 auto;" @click="clearSelection()">Clear</button>
+    </div>
+
+    <div class="composer-list">
+      <template x-for="item in filtered()" :key="item.id">
+        <label class="composer-row">
+          <span style="display:flex;align-items:center;gap:0.5rem;">
+            <input type="checkbox" :checked="isSelected(item.id)" @change="toggle(item.id)" style="width:auto;">
+            <span class="badge" x-text="item.category"></span>
+            <span class="badge" :class="`badge-${item.difficulty}`" x-text="item.difficulty"></span>
+            <strong x-text="item.title"></strong>
+            <span class="badge badge-setup" x-show="item.scaling === 'per_player'">×team</span>
+          </span>
+          <span class="small muted" x-text="`W:${item.weight} · ${item.ammo} ammo`"></span>
+        </label>
+      </template>
+    </div>
+
+    <form method="post" action="/events/{{ event.slug }}/tiles/batch-from-templates" class="form-row" style="margin-top:0.75rem;">
+      <input type="hidden" name="template_ids_csv" :value="selectedIds.join(',')">
+      <div class="form-group" style="margin-bottom:0;flex:0 0 210px;">
+        <label>Avg Team Size (scales <code>×team</code> tiles)</label>
+        <input type="number" name="team_size" value="{{ avg_team_size }}" min="1" max="200">
+      </div>
+      <button type="submit" class="btn btn-success" style="flex:0 0 auto;" :disabled="selectedIds.length === 0">
+        Add Selected Tiles to Board →
+      </button>
+    </form>
+  {% endif %}
+</div>
+
 <div class="grid-2">
-  {# Visual Torn-Log Goal Builder #}
-  <div class="card" x-data="goalRuleBuilder()">
-    <h2 style="margin-top:0;">Add / Update Tile (Visual Torn-Log Rule Builder)</h2>
+  {# Custom Single-Tile Recipe Wizard #}
+  <div class="card" x-data="goalRuleBuilder('', 'action_count')">
+    <h2 style="margin-top:0;">Add / Overwrite Custom Event Tile</h2>
     {% if log_types.is_empty() %}
       <div class="alert alert-warn small">
-        Torn log catalog hasn't been synced yet. An Admin can click <strong>Sync Torn Public Catalogs</strong> on the <a href="/admin">Admin page</a> to enable searchable log &amp; item dropdowns (you can still type log IDs manually right now).
+        Torn log catalog hasn't been synced yet. An Admin can click <strong>Sync Torn Public Catalogs</strong> on <a href="/admin">Admin</a> to enable live log/item autocomplete.
       </div>
     {% endif %}
 
     <form method="post" action="/events/{{ event.slug }}/tiles">
-      <input type="hidden" name="rule_json" :value="toRuleJson()">
-
       <div class="form-row">
-        <div class="form-group"><label>Row (0-based)</label><input type="number" name="row_idx" value="0" min="0" max="20" required></div>
+        <div class="form-group"><label>Row (0-based)</label><input type="number" name="row_idx" value="0" min="0" max="50" required></div>
         <div class="form-group"><label>Col (0-based)</label><input type="number" name="col_idx" value="0" min="0" max="20" required></div>
-        <div class="form-group"><label>Points (Bingo)</label><input type="number" name="points" value="10" min="0"></div>
-        <div class="form-group"><label>Ammo (Battleship)</label><input type="number" name="ammo_reward" value="1" min="0"></div>
+        <div class="form-group"><label>Weight</label><input type="number" name="weight" value="3" min="1" max="20"></div>
+        <div class="form-group"><label>Points</label><input type="number" name="points" value="15" min="0"></div>
+        <div class="form-group"><label>Ammo</label><input type="number" name="ammo_reward" value="2" min="0"></div>
       </div>
 
       <div class="form-row">
         <div class="form-group"><label>Tile Title</label><input type="text" name="title" required placeholder="e.g. Pop 50 Xanax"></div>
         <div class="form-group">
+          <label>Difficulty</label>
+          <select name="difficulty">
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
+            <option value="rng">RNG</option>
+            <option value="meme">PT Meme</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label>Verification Mode</label>
           <select name="verification_mode">
-            <option value="hybrid">Hybrid (Auto Torn Log + Manual Proof)</option>
-            <option value="auto">Auto Torn Log Only</option>
+            <option value="hybrid">Hybrid (Auto + Proof)</option>
+            <option value="auto">Auto Only</option>
             <option value="manual">Manual Proof Only</option>
           </select>
         </div>
@@ -95,7 +164,7 @@
       <div class="form-row" style="margin-bottom:0.8rem;">
         <label class="checkbox-label">
           <input type="checkbox" name="repeatable" value="1">
-          <span>Repeatable Task (earns Ammo each completion)</span>
+          <span>Repeatable Task</span>
         </label>
         <div class="form-group" style="margin-bottom:0;">
           <label>Max Completions (blank = unlimited)</label>
@@ -103,110 +172,42 @@
         </div>
       </div>
 
-      <div class="card card-subtle">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;">
-          <strong>Goal Rules</strong>
-          <div style="display:flex;gap:0.4rem;align-items:center;">
-            <select x-model="combinator" style="width:auto;">
-              <option value="all">Match ALL Sub-Goals (AND)</option>
-              <option value="any">Match ANY Sub-Goal (OR)</option>
-            </select>
-            <button type="button" class="btn btn-sm" @click="addSubgoal()">+ Sub-Goal</button>
-          </div>
-        </div>
+      {% include "partials/recipe_wizard.html" %}
 
-        <template x-for="(sg, sIdx) in subgoals" :key="sIdx">
-          <div class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-              <strong class="small" x-text="`Sub-Goal #${sIdx + 1}`"></strong>
-              <button type="button" class="btn btn-ghost btn-sm" x-show="subgoals.length > 1" @click="removeSubgoal(sIdx)">Remove</button>
-            </div>
-            <div class="form-row">
-              <div class="form-group"><label>Label</label><input type="text" x-model="sg.label" placeholder="e.g. Xanax Used"></div>
-              <div class="form-group"><label>Torn Log Type ID(s) (search or CSV)</label><input type="text" list="torn-logtype-list" x-model="sg.log_type_id" placeholder="e.g. 2290 (leave blank for manual)"></div>
-            </div>
-            <div class="form-row">
-              <div class="form-group">
-                <label>Aggregation</label>
-                <select x-model="sg.aggregation">
-                  <option value="count">Team Cumulative Count</option>
-                  <option value="sum_field">Sum Numeric Data Field</option>
-                  <option value="single_match">Single Event / Rare Drop</option>
-                  <option value="distinct_members">N Distinct Teammates</option>
-                  <option value="distinct_field">Distinct Data Field Values</option>
-                </select>
-              </div>
-              <div class="form-group"><label>Target</label><input type="number" step="any" x-model="sg.target" min="1"></div>
-              <div class="form-group" x-show="sg.aggregation === 'distinct_members'">
-                <label>Per-Member Target</label>
-                <input type="number" step="any" x-model="sg.per_member_target" min="1">
-              </div>
-              <div class="form-group" x-show="sg.aggregation === 'sum_field' || sg.aggregation === 'distinct_field'">
-                <label>Data Field (e.g. money_mugged, item)</label>
-                <input type="text" x-model="sg.value_field" placeholder="quantity / money / item">
-              </div>
-            </div>
-
-            <div style="margin-top:0.4rem;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3rem;">
-                <span class="small muted">Optional Log Data Filters (e.g. item == 206, money_mugged >= 5000000)</span>
-                <button type="button" class="btn btn-ghost btn-sm" @click="addFilter(sIdx)">+ Filter</button>
-              </div>
-              <template x-for="(f, fIdx) in sg.filters" :key="fIdx">
-                <div class="form-row" style="margin-bottom:0.35rem;">
-                  <input type="text" x-model="f.field" placeholder="field (item, money_mugged, target)">
-                  <select x-model="f.op" style="flex:0 0 110px;">
-                    <option value="eq">==</option>
-                    <option value="neq">!=</option>
-                    <option value="gte">&gt;=</option>
-                    <option value="lte">&lt;=</option>
-                    <option value="gt">&gt;</option>
-                    <option value="lt">&lt;</option>
-                    <option value="contains">contains</option>
-                    <option value="in_list">in CSV</option>
-                  </select>
-                  <input type="text" list="torn-item-list" x-model="f.value" placeholder="value / item ID">
-                  <button type="button" class="btn btn-danger btn-sm" style="flex:0 0 auto;" @click="removeFilter(sIdx, fIdx)">✕</button>
-                </div>
-              </template>
-            </div>
-          </div>
-        </template>
-      </div>
-
-      <div class="form-row" style="margin-bottom:0.85rem;">
+      <div class="form-row" style="margin:0.85rem 0;">
         <label class="checkbox-label">
           <input type="checkbox" name="save_as_template" value="1">
-          <span>Also save to reusable Tile Template Library</span>
+          <span>Also save to Tile Library</span>
         </label>
-        <input type="text" name="template_category" placeholder="Template tag (e.g. Combat, Crimes, Drugs)">
+        <input type="text" name="template_category" placeholder="Category (Combat, Crimes 2.0, Travel…)">
       </div>
 
       <button type="submit" class="btn btn-primary">Save Tile to Event</button>
     </form>
   </div>
 
-  {# Right Column: Clone Template + Event Settings #}
+  {# Right Column: Exact Slot Clone + Event Settings #}
   <div>
     <div class="card">
-      <h2 style="margin-top:0;">Quick-Add From Tile Template Library</h2>
+      <h2 style="margin-top:0;">Place Single Template on Exact Slot</h2>
       {% if templates.is_empty() %}
-        <p class="small muted">No saved templates yet. Save tiles with the checkbox on the left or manage templates on <a href="/templates">Tile Library</a>.</p>
+        <p class="small muted">No templates available yet.</p>
       {% else %}
         <form method="post" action="/events/{{ event.slug }}/tiles/from-template">
           <div class="form-group">
             <label>Choose Template</label>
             <select name="template_id" required>
               {% for t in templates %}
-                <option value="{{ t.id }}">[{{ t.category_tag }}] {{ t.title }} ({{ t.points }} pts / {{ t.ammo_reward }} ammo)</option>
+                <option value="{{ t.id }}">[{{ t.category_tag }}] {{ t.title }} (W:{{ t.weight }} · {{ t.points }} pts / {{ t.ammo_reward }} ammo)</option>
               {% endfor %}
             </select>
           </div>
           <div class="form-row">
-            <div class="form-group"><label>Target Row (0-based)</label><input type="number" name="row_idx" value="0" min="0"></div>
-            <div class="form-group"><label>Target Col (0-based)</label><input type="number" name="col_idx" value="0" min="0"></div>
+            <div class="form-group"><label>Row (0-based)</label><input type="number" name="row_idx" value="0" min="0"></div>
+            <div class="form-group"><label>Col (0-based)</label><input type="number" name="col_idx" value="0" min="0"></div>
+            <div class="form-group"><label>Team Size</label><input type="number" name="team_size" value="{{ avg_team_size }}" min="1"></div>
           </div>
-          <button type="submit" class="btn btn-success btn-sm">Clone Template Onto Board</button>
+          <button type="submit" class="btn btn-success btn-sm">Place Template on Slot</button>
         </form>
       {% endif %}
     </div>
@@ -235,20 +236,38 @@
 
 {# Current Tiles Table #}
 <div class="card">
-  <h2 style="margin-top:0;">Configured Tiles ({{ tiles.len() }})</h2>
+  <h2 style="margin-top:0;">Configured Tiles ({{ tiles.len() }} · Total Weight {{ total_board_weight }})</h2>
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>Pos</th><th>Title</th><th>Rule Summary</th><th>Pts / Ammo</th><th>Mode</th><th>Action</th></tr>
+        <tr><th>Pos</th><th>Title</th><th>Rule &amp; Tracking</th><th>Weight / Rewards</th><th>Action</th></tr>
       </thead>
       <tbody>
         {% for tv in tiles %}
           <tr>
             <td class="mono">R{{ tv.tile.row_idx + 1 }}C{{ tv.tile.col_idx + 1 }}</td>
-            <td><strong>{{ tv.tile.title }}</strong><div class="small muted">{{ tv.tile.description }}</div></td>
-            <td class="small">{{ tv.rule_summary }}</td>
-            <td class="small">{{ tv.tile.points }} pts / {{ tv.tile.ammo_reward }} ammo{% if tv.tile.repeatable != 0 %} <span class="badge">Repeatable</span>{% endif %}</td>
-            <td><span class="badge">{{ tv.tile.verification_mode }}</span></td>
+            <td>
+              <strong>{{ tv.tile.title }}</strong>
+              <span class="badge badge-{{ tv.tile.difficulty }}">{{ tv.tile.difficulty }}</span>
+              <div class="small muted">{{ tv.tile.description }}</div>
+            </td>
+            <td class="small">
+              <div>{{ tv.rule_summary }}</div>
+              <div style="margin-top:0.2rem;">
+                {% if tv.tracking_status == "auto_ready" %}
+                  <span class="badge badge-live">Auto Ready</span>
+                {% else if tv.tracking_status == "needs_catalog" %}
+                  <span class="badge badge-warn">Needs Catalog Sync</span>
+                {% else %}
+                  <span class="badge">Manual Proof</span>
+                {% endif %}
+                <span class="muted">({{ tv.tile.verification_mode }})</span>
+              </div>
+            </td>
+            <td class="small">
+              <strong>W: {{ tv.tile.weight }}</strong>
+              <div class="muted">{{ tv.tile.points }} pts / {{ tv.tile.ammo_reward }} ammo{% if tv.tile.repeatable != 0 %} · Repeatable{% endif %}</div>
+            </td>
             <td>
               <form method="post" action="/events/{{ event.slug }}/tiles/{{ tv.tile.id }}/delete" onsubmit="return confirm('Delete tile {{ tv.tile.title }}?');">
                 <button type="submit" class="btn btn-danger btn-sm">Delete</button>
@@ -256,7 +275,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="6" class="muted">No tiles configured yet. Use the Visual Rule Builder above!</td></tr>
+          <tr><td colspan="5" class="muted">No tiles configured yet. Use the Board Composer or Recipe Wizard above!</td></tr>
         {% endfor %}
       </tbody>
     </table>

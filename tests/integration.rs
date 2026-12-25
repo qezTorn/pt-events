@@ -113,13 +113,13 @@ async fn spawn_mock_torn_api() -> (String, MockTornState) {
 
                     let log_param = params.get("log").cloned().unwrap_or_default();
                     let now = chrono::Utc::now().timestamp();
-                    if log_param.contains("4103") {
+                    if log_param.contains("4102") {
                         Json(json!({
                             "log": [
                                 {
                                     "id": "torn-item-send-uuid-1",
                                     "timestamp": now,
-                                    "details": { "id": 4103, "title": "Item send", "category": "Items" },
+                                    "details": { "id": 4102, "title": "Item send", "category": "Items" },
                                     "data": { "receiver": 100, "items": [{ "id": 206, "qty": 3 }] }
                                 }
                             ]
@@ -561,4 +561,237 @@ async fn end_to_end_compliance_sync_battleship_and_payouts() {
     assert_eq!(remaining_keys, 0, "Archiving event MUST purge all stored event API keys");
 
     let _: Value = json!({"verified": true});
+}
+
+#[tokio::test]
+async fn tile_library_starter_pack_catalog_resolution_and_automation_tokens() {
+    let (mock_url, _mock_state) = spawn_mock_torn_api().await;
+    let (app, state, _tmp) = test_app(mock_url).await;
+
+    // Sign in as PT Admin
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("api_key=ADMINKEY12345678"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie_pair = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // 1. Admin generates a scoped Automation Token (without web_login)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/tokens")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=TileBot&scope_catalogs_read=1&scope_templates_read=1&scope_templates_write=1",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    let loc = resp.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+    let raw_token = loc
+        .split("new_token=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    let raw_token = urlencoding::decode(raw_token).unwrap().into_owned();
+    assert!(raw_token.starts_with("pte_"));
+
+    // 2. Token without web_login cannot create a browser session
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("automation_token={raw_token}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let login_html = body_string(resp).await;
+    assert!(login_html.contains("web_login"));
+
+    // 3. Bearer token works on /api/v1/me and seeds PT Starter Pack + all 11 Travel Destinations
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/me")
+                .header(header::AUTHORIZATION, format!("Bearer {raw_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/templates/seed-starter-pack")
+                .header(header::AUTHORIZATION, format!("Bearer {raw_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"include_all_11_travel":true,"travel_flights":10}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let seeded: Value = serde_json::from_str(&body_string(resp).await).unwrap();
+    assert!(seeded["inserted"].as_u64().unwrap() >= 50);
+
+    // 4. Populate Torn public catalog rows & auto-resolve via /api/v1/templates/resolve-catalog
+    let now = chrono::Utc::now().timestamp();
+    sqlx::query("INSERT INTO torn_log_types (id, title, category_id, synced_at) VALUES (8155, 'Attack mug', 1, ?), (6001, 'Travel arrive', 2, ?), (5360, 'Jail bust success', 3, ?)")
+        .bind(now).bind(now).bind(now)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO torn_items (id, name, item_type, market_value, synced_at) VALUES (367, 'Feathery Hotel Coupon', 'Booster', 13000000, ?), (186, 'Sheep Plushie', 'Plushie', 500, ?)")
+        .bind(now).bind(now)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/templates/resolve-catalog")
+                .header(header::AUTHORIZATION, format!("Bearer {raw_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let res_json: Value = serde_json::from_str(&body_string(resp).await).unwrap();
+    assert!(res_json["resolved_count"].as_u64().unwrap() >= 10);
+
+    // Search synced catalogs through /api/v1/catalog/*
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/catalog/logtypes?q=Travel")
+                .header(header::AUTHORIZATION, format!("Bearer {raw_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cats_body = body_string(resp).await;
+    assert!(cats_body.contains("Travel arrive") && cats_body.contains("6001"));
+
+    // 5. Batch-compose scaled per-player templates onto a Battleship event board
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/manage/events/new")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("title=Scaled+Test&mode=battleship&team_mode=custom"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let plushie_id: i64 = sqlx::query_scalar("SELECT id FROM tile_templates WHERE title = 'Fly to Complete a Plushie Set'")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    let mug_id: i64 = sqlx::query_scalar("SELECT id FROM tile_templates WHERE title = 'Team Mug Haul ($50M)'")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/events/scaled-test/tiles/batch-from-templates")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("template_ids_csv={plushie_id},{mug_id}&team_size=20")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+
+    // Verify Plushie Set target scaled from 1 -> 5 (20 * 0.25 = 5)!
+    let scaled_rule: String = sqlx::query_scalar(
+        "SELECT rule_json FROM event_tiles WHERE title = 'Fly to Complete a Plushie Set'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    let parsed_rule = pt_events::rules::GoalRule::from_json(&scaled_rule);
+    assert_eq!(parsed_rule.subgoals.len(), 13);
+    assert_eq!(parsed_rule.subgoals[0].target, 5.0);
+
+    // 6. Revoke the token and verify immediate 401 rejection
+    let token_id: i64 = sqlx::query_scalar("SELECT id FROM api_tokens WHERE name = 'TileBot'")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/tokens/{token_id}/revoke"))
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/me")
+                .header(header::AUTHORIZATION, format!("Bearer {raw_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }

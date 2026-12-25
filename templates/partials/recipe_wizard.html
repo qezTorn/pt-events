@@ -1,0 +1,246 @@
+{# Shared Recipe-First Goal Wizard + Advanced Rule Editor (requires parent Alpine x-data="goalRuleBuilder(...)") #}
+<input type="hidden" name="rule_json" :value="toRuleJson()">
+<input type="hidden" name="recipe_kind" :value="recipe">
+
+<div class="card card-subtle">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;">
+    <strong>Step 1 — Pick a Goal Recipe (No Torn API Knowledge Needed)</strong>
+    <button type="button" class="btn btn-ghost btn-sm" @click="showAdvanced = !showAdvanced">
+      <span x-text="showAdvanced ? 'Hide Advanced Rule Editor' : 'Advanced Rule Editor (AND/OR & Filters)'"></span>
+    </button>
+  </div>
+
+  <div class="recipe-grid">
+    <button type="button" class="recipe-card" :class="recipe === 'action_count' && 'active'" @click="selectRecipe('action_count')">
+      <span class="recipe-title">Action Counter</span>
+      <span class="recipe-sub">Busts, rehabs, crimes, races, level-ups</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'send_item' && 'active'" @click="selectRecipe('send_item')">
+      <span class="recipe-title">Send Item to Player</span>
+      <span class="recipe-sub">Send qez SE, Lily 5k tampons, tag trailers</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'container_pull' && 'active'" @click="selectRecipe('container_pull')">
+      <span class="recipe-title">Drop / Pack Pull</span>
+      <span class="recipe-sub">Billfold FHC, 50 beer keg, party hats</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'cumulative_value' && 'active'" @click="selectRecipe('cumulative_value')">
+      <span class="recipe-title">Cumulative Cash / Sum</span>
+      <span class="recipe-sub">Team mugs $, bounties $, dump trash qty</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'travel_runs' && 'active'" @click="selectRecipe('travel_runs')">
+      <span class="recipe-title">Travel Destination</span>
+      <span class="recipe-sub">Fly X times to any of 11 countries</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'item_set' && 'active'" @click="selectRecipe('item_set')">
+      <span class="recipe-title">Item Set Collection</span>
+      <span class="recipe-sub">1-click Plushie (13) or Flower (11) set</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'streak' && 'active'" @click="selectRecipe('streak')">
+      <span class="recipe-title">Streak / In-a-Row</span>
+      <span class="recipe-sub">Hi-Lo 25 streak, 5 Xanax drug packs</span>
+    </button>
+    <button type="button" class="recipe-card" :class="recipe === 'manual' && 'active'" @click="selectRecipe('manual')">
+      <span class="recipe-title">Manual / Screenshot</span>
+      <span class="recipe-sub">Big Al's 60% gun, 0.5% gain, custom fun</span>
+    </button>
+  </div>
+
+  {# Guided Recipe Panel (plain-English inputs that auto-build subgoals) #}
+  <div x-show="recipe === 'action_count'" class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Torn Log Type (search catalog or type ID)</label>
+        <input type="text" list="torn-logtype-list" x-model="subgoals[0].log_type_id" placeholder="Search synced logs or leave blank + set hint">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Log Name Hint (auto-resolves on catalog sync)</label>
+        <input type="text" x-model="subgoals[0].log_type_hints" placeholder="e.g. Jail bust, Rehab, Level up">
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 130px;">
+        <label>Target Count</label>
+        <input type="number" step="any" x-model="subgoals[0].target" min="1">
+      </div>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'send_item'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Item Name or ID (e.g. Tampon, 206)</label>
+        <input type="text" list="torn-item-list" x-model="quickSendItem" @input="applySendItemRecipe()" placeholder="Type item name or pick ID">
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 130px;">
+        <label>Quantity</label>
+        <input type="number" x-model="quickSendQty" @input="applySendItemRecipe()" min="1">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Recipient Torn Player ID</label>
+        <input type="text" x-model="quickSendReceiver" @input="applySendItemRecipe()" placeholder="e.g. 1234567 (qez / Lily / tag)">
+      </div>
+    </div>
+    <div class="small muted" style="margin-top:0.4rem;">Automatically uses Torn Item Send log (<code>4102</code>) + sums sent quantities to that exact player!</div>
+  </div>
+
+  <div x-show="recipe === 'container_pull'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Source Log Hint</label>
+        <input type="text" x-model="quickDropLogHint" @input="applyDropRecipe()" placeholder="Item open, Crime success, NPC loot">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Target Item Name or ID</label>
+        <input type="text" list="torn-item-list" x-model="quickDropItem" @input="applyDropRecipe()" placeholder="e.g. Feathery Hotel Coupon, Bottle of Beer">
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 160px;">
+        <label>Min Qty in 1 Pull</label>
+        <input type="number" x-model="quickDropMinQty" @input="applyDropRecipe()" min="1">
+      </div>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'cumulative_value'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Metric Preset</label>
+        <select x-model="quickCashPreset" @change="applyCashRecipe()">
+          <option value="money_mugged">Team Cash Mugged ($)</option>
+          <option value="reward">Bounties Claimed ($)</option>
+          <option value="credits">Mission Credits Earned</option>
+          <option value="money_won">Casino / Poker Winnings ($)</option>
+          <option value="quantity">Items Trashed in Dump (Qty)</option>
+          <option value="stat_gain">Battle Stats Gained (Gym)</option>
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Total Team Target</label>
+        <input type="number" step="any" x-model="quickCashTarget" @input="applyCashRecipe()" min="1">
+      </div>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'travel_runs'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Destination Country</label>
+        <select x-model="quickTravelCountry" @change="applyTravelRecipe()">
+          <template x-for="c in countries" :key="c">
+            <option :value="c" x-text="c"></option>
+          </template>
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 150px;">
+        <label>Flights Required</label>
+        <input type="number" x-model="quickTravelFlights" @input="applyTravelRecipe()" min="1">
+      </div>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'item_set'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+      <span class="small muted">Load complete Torn Museum set:</span>
+      <button type="button" class="btn btn-success btn-sm" @click="loadPlushieSet()">🧸 Load 13-Item Plushie Set</button>
+      <button type="button" class="btn btn-primary btn-sm" @click="loadFlowerSet()">🌺 Load 11-Item Flower Set</button>
+      <span class="small muted">(<span x-text="subgoals.length"></span> items queued — tip: set Scaling to <strong>Per Player</strong>!)</span>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'streak'" x-cloak class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+    <div class="form-row">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Log Hint</label>
+        <input type="text" x-model="quickStreakLogHint" @input="applyStreakRecipe()" placeholder="Casino high-low / Item open">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Streak Field (blank = per-member count)</label>
+        <input type="text" x-model="quickStreakField" @input="applyStreakRecipe()" placeholder="streak">
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 140px;">
+        <label>Streak Target</label>
+        <input type="number" x-model="quickStreakTarget" @input="applyStreakRecipe()" min="2">
+      </div>
+    </div>
+  </div>
+
+  <div x-show="recipe === 'manual'" x-cloak class="alert alert-info small" style="margin-bottom:0.65rem;">
+    Manual / Screenshot Challenge — no Torn log rule required! Players submit a screenshot or proof link and Events Team approves it in the Review Queue. Set Verification Mode to <strong>Manual Proof Only</strong> below.
+  </div>
+
+  <div class="small muted" style="margin-bottom:0.5rem;">
+    <strong>Rule Preview:</strong> <span x-text="previewSummary()"></span>
+  </div>
+
+  {# Full Advanced Rule Editor (AND/OR multi-subgoal + full filter predicates + catalog hints) #}
+  <div x-show="showAdvanced" x-cloak style="border-top:1px solid var(--border);padding-top:0.75rem;margin-top:0.5rem;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;flex-wrap:wrap;gap:0.5rem;">
+      <strong>Advanced Torn-Log Rules</strong>
+      <div style="display:flex;gap:0.4rem;align-items:center;">
+        <select x-model="combinator" style="width:auto;">
+          <option value="all">Match ALL Sub-Goals (AND)</option>
+          <option value="any">Match ANY Sub-Goal (OR)</option>
+        </select>
+        <button type="button" class="btn btn-sm" @click="addSubgoal()">+ Sub-Goal</button>
+      </div>
+    </div>
+
+    <template x-for="(sg, sIdx) in subgoals" :key="sIdx">
+      <div class="card" style="padding:0.75rem;margin-bottom:0.65rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
+          <strong class="small" x-text="`Sub-Goal #${sIdx + 1}`"></strong>
+          <button type="button" class="btn btn-ghost btn-sm" x-show="subgoals.length > 1" @click="removeSubgoal(sIdx)">Remove</button>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Label</label><input type="text" x-model="sg.label" placeholder="e.g. Xanax Used"></div>
+          <div class="form-group"><label>Log Type ID(s) (CSV)</label><input type="text" list="torn-logtype-list" x-model="sg.log_type_id" placeholder="e.g. 4102"></div>
+          <div class="form-group"><label>Log Title Hint(s) (CSV)</label><input type="text" x-model="sg.log_type_hints" placeholder="e.g. Attack mug"></div>
+          <div class="form-group"><label>Item Name Hint (Auto-ID)</label><input type="text" x-model="sg.item_name_hint" placeholder="e.g. Feathery Hotel Coupon"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Aggregation</label>
+            <select x-model="sg.aggregation">
+              <option value="count">Team Cumulative Count</option>
+              <option value="sum_field">Sum Numeric Data Field</option>
+              <option value="single_match">Single Event / Rare Drop</option>
+              <option value="distinct_members">N Distinct Teammates</option>
+              <option value="distinct_field">Distinct Data Field Values</option>
+              <option value="streak">Streak / In-a-Row</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Target</label><input type="number" step="any" x-model="sg.target" min="1"></div>
+          <div class="form-group" x-show="sg.aggregation === 'distinct_members'">
+            <label>Per-Member Target</label>
+            <input type="number" step="any" x-model="sg.per_member_target" min="1">
+          </div>
+          <div class="form-group" x-show="sg.aggregation === 'sum_field' || sg.aggregation === 'distinct_field' || sg.aggregation === 'streak'">
+            <label>Data Field (e.g. money_mugged, quantity, streak)</label>
+            <input type="text" x-model="sg.value_field" placeholder="quantity / money_mugged / streak">
+          </div>
+        </div>
+
+        <div style="margin-top:0.35rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3rem;">
+            <span class="small muted">Log Data Filters (e.g. <code>item == 206</code>, <code>receiver == 12345</code>, <code>quantity &gt;= 50</code>)</span>
+            <button type="button" class="btn btn-ghost btn-sm" @click="addFilter(sIdx)">+ Filter</button>
+          </div>
+          <template x-for="(f, fIdx) in sg.filters" :key="fIdx">
+            <div class="form-row" style="margin-bottom:0.35rem;">
+              <input type="text" x-model="f.field" placeholder="field (item, receiver, defender, destination)">
+              <select x-model="f.op" style="flex:0 0 110px;">
+                <option value="eq">==</option>
+                <option value="neq">!=</option>
+                <option value="gte">&gt;=</option>
+                <option value="lte">&lt;=</option>
+                <option value="gt">&gt;</option>
+                <option value="lt">&lt;</option>
+                <option value="contains">contains</option>
+                <option value="in_list">in CSV</option>
+              </select>
+              <input type="text" list="torn-item-list" x-model="f.value" placeholder="value / item ID / Torn ID">
+              <button type="button" class="btn btn-danger btn-sm" style="flex:0 0 auto;" @click="removeFilter(sIdx, fIdx)">✕</button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>

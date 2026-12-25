@@ -145,6 +145,8 @@ pub struct EventTile {
     pub max_completions: Option<i64>,
     pub verification_mode: String,
     pub rule_json: String,
+    pub difficulty: String,
+    pub weight: i64,
     pub locked_by_team_id: Option<i64>,
     pub locked_at: Option<i64>,
 }
@@ -274,5 +276,33 @@ pub struct TileTemplate {
     pub repeatable: i64,
     pub verification_mode: String,
     pub rule_json: String,
+    pub difficulty: String,
+    pub weight: i64,
+    pub scaling_mode: String,
+    pub scaling_per_player: f64,
+    pub recipe_kind: String,
+    pub notes: String,
     pub created_by_torn_id: i64,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct ApiTokenRow {
+    pub id: i64,
+    pub name: String,
+    pub token_prefix: String,
+    pub scopes: String,
+    pub created_by_torn_id: i64,
+    pub last_used_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub created_at: i64,
+}
+
+impl ApiTokenRow {
+    pub fn has_scope(&self, needed: &str) -> bool {
+        self.scopes
+            .split(',')
+            .map(str::trim)
+            .any(|s| s == needed || s == "*")
+    }
 }

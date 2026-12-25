@@ -95,6 +95,17 @@ fn extract_delta_and_key(log: &TornLogEntry, sg: &SubGoalRule) -> (f64, Option<S
             let key = extract_strings(&log.data, field).into_iter().next();
             (1.0, key)
         }
+        AggregationKind::Streak => {
+            // If a numeric streak field exists on the log (e.g. Hi-Lo streak), capture its value;
+            // otherwise count 1 per consecutive matching event.
+            let delta = sg
+                .value_field
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|f| extract_number(&log.data, f))
+                .unwrap_or(1.0);
+            (delta, None)
+        }
     }
 }
 
@@ -273,6 +284,29 @@ pub fn evaluate_tile(
                 let comps = (unique / target).floor() as i64;
                 (unique, comps)
             }
+            AggregationKind::Streak => {
+                if sg.value_field.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                    // Best single recorded streak across any teammate (e.g. Hi-Lo streak >= 25)
+                    let best = relevant
+                        .iter()
+                        .map(|c| c.delta_value)
+                        .fold(0.0_f64, f64::max);
+                    let comps = relevant.iter().filter(|c| c.delta_value >= target).count() as i64;
+                    (best, comps)
+                } else {
+                    // Highest per-member consecutive/accumulated streak count
+                    let mut by_member: HashMap<i64, f64> = HashMap::new();
+                    for c in relevant {
+                        *by_member.entry(c.torn_id).or_default() += c.delta_value;
+                    }
+                    let best = by_member.values().copied().fold(0.0_f64, f64::max);
+                    let comps = by_member
+                        .values()
+                        .map(|&v| (v / target).floor() as i64)
+                        .sum();
+                    (best, comps)
+                }
+            }
         };
 
         sg_results.push((progress, target, completions));
@@ -343,6 +377,8 @@ mod tests {
             subgoals: vec![SubGoalRule {
                 label: "Use 50 Xanax".into(),
                 log_type_ids: vec![2290],
+                log_type_hints: vec![],
+                item_name_hint: None,
                 aggregation: AggregationKind::Count,
                 value_field: None,
                 target: 50.0,
@@ -369,6 +405,8 @@ mod tests {
             subgoals: vec![SubGoalRule {
                 label: "3 teammates do 2 crimes each".into(),
                 log_type_ids: vec![9005],
+                log_type_hints: vec![],
+                item_name_hint: None,
                 aggregation: AggregationKind::DistinctMembers,
                 value_field: None,
                 target: 3.0,
@@ -402,6 +440,8 @@ mod tests {
                 SubGoalRule {
                     label: "Single mug >= 5M".into(),
                     log_type_ids: vec![8155],
+                    log_type_hints: vec![],
+                    item_name_hint: None,
                     aggregation: AggregationKind::SingleMatch,
                     value_field: None,
                     target: 1.0,
@@ -415,6 +455,8 @@ mod tests {
                 SubGoalRule {
                     label: "Find Boxing Gloves".into(),
                     log_type_ids: vec![5360],
+                    log_type_hints: vec![],
+                    item_name_hint: None,
                     aggregation: AggregationKind::SingleMatch,
                     value_field: None,
                     target: 1.0,
@@ -446,6 +488,44 @@ mod tests {
             false,
             None,
         );
+        assert_eq!(eval.completions_count, 1);
+    }
+
+    #[test]
+    fn resolves_catalog_hints_and_evaluates_streak() {
+        let mut rule = GoalRule {
+            combinator: RuleCombinator::All,
+            subgoals: vec![SubGoalRule {
+                label: "Hi-Lo 25 in a row".into(),
+                log_type_ids: vec![],
+                log_type_hints: vec!["Casino high-low win".into()],
+                item_name_hint: None,
+                aggregation: AggregationKind::Streak,
+                value_field: Some("streak".into()),
+                target: 25.0,
+                per_member_target: 1.0,
+                filters: vec![],
+            }],
+        };
+        assert_eq!(rule.tracking_status(), "needs_catalog");
+        let changed = rule.resolve_against_catalog(
+            &[(8462, "Casino high-low win".into())],
+            &[(206, "Xanax".into())],
+        );
+        assert!(changed);
+        assert_eq!(rule.tracking_status(), "auto_ready");
+        assert_eq!(rule.subgoals[0].log_type_ids, vec![8462]);
+
+        let eval = evaluate_tile(
+            &rule,
+            &[
+                EvalContribution { subgoal_idx: 0, torn_id: 1, delta_value: 18.0, distinct_key: None },
+                EvalContribution { subgoal_idx: 0, torn_id: 2, delta_value: 25.0, distinct_key: None },
+            ],
+            false,
+            None,
+        );
+        assert_eq!(eval.progress_value, 25.0);
         assert_eq!(eval.completions_count, 1);
     }
 }

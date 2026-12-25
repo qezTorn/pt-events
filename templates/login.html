@@ -35,6 +35,17 @@
 
     <hr style="border:none;border-top:1px solid var(--border);margin:1.35rem 0;">
     {% include "partials/tos_table.html" %}
+
+    <details style="margin-top:1.1rem;border-top:1px solid var(--border);padding-top:0.9rem;">
+      <summary class="small muted" style="cursor:pointer;font-weight:600;">Admin Automation / Service Token Sign-In (<code>pte_…</code>)</summary>
+      <p class="small muted" style="margin:0.5rem 0;">
+        For Admin-issued PT Events automation tokens with the <code>web_login</code> scope (no Torn API key needed).
+      </p>
+      <form method="post" action="/login/token" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <input type="password" name="automation_token" required autocomplete="off" placeholder="pte_..." style="flex:1 1 260px;">
+        <button type="submit" class="btn btn-ghost btn-sm">Sign In with Token</button>
+      </form>
+    </details>
   </div>
 </div>
 {% endblock %}

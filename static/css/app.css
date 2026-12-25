@@ -375,6 +375,58 @@ tr:hover td { background: rgba(255,255,255,0.02); }
   margin-right: 0.35rem;
 }
 
+/* Recipe-First Tile Wizard */
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.recipe-card {
+  text-align: left;
+  background: #0c121a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.recipe-card:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+.recipe-card.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.recipe-title { font-weight: 700; font-size: 0.86rem; display: block; }
+.recipe-sub { font-size: 0.74rem; color: var(--muted); display: block; margin-top: 0.15rem; }
+
+/* Difficulty & Tracking Badges */
+.badge-easy { background: rgba(34, 197, 94, 0.14); border-color: #22c55e; color: #86efac; }
+.badge-medium { background: rgba(56, 189, 248, 0.14); border-color: #38bdf8; color: #7dd3fc; }
+.badge-hard { background: rgba(245, 158, 11, 0.15); border-color: #f59e0b; color: #fcd34d; }
+.badge-rng { background: rgba(168, 85, 247, 0.18); border-color: #a855f7; color: #d8b4fe; }
+.badge-meme { background: rgba(244, 63, 94, 0.16); border-color: #f43f5e; color: #fda4af; }
+
+.composer-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0c121a;
+}
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid rgba(39, 52, 70, 0.65);
+  cursor: pointer;
+}
+.composer-row:hover { background: rgba(56, 189, 248, 0.06); }
+.composer-row:last-child { border-bottom: none; }
+
 @media (max-width: 700px) {
   .container { padding: 0.8rem; }
   .bingo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }

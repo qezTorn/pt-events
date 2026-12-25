@@ -1,7 +1,10 @@
+use std::collections::{BTreeSet, HashSet};
+
 use askama::Template;
 use axum::{
     Form,
     extract::{Path, Query, State},
+    http::header,
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
@@ -11,6 +14,10 @@ use crate::db::record_audit;
 use crate::domain::{
     battleship::generate_random_fleet,
     models::{AllowedFaction, Event, EventTile, Team, TeamMember, TileTemplate, User},
+    starter_pack::{
+        TileTemplateInput, build_all_travel_destination_templates, pt_starter_pack,
+        resolve_all_templates_against_catalog, upsert_templates_batch,
+    },
 };
 use crate::error::{AppError, AppResult};
 use crate::rules::{AggregationKind, FieldFilter, FilterOp, GoalRule, RuleCombinator, SubGoalRule};
@@ -186,6 +193,7 @@ struct CatalogItem {
 struct TileEditView {
     tile: EventTile,
     rule_summary: String,
+    tracking_status: &'static str,
 }
 
 #[derive(Template)]
@@ -199,6 +207,11 @@ struct ManageEventTemplate {
     log_types: Vec<CatalogLogType>,
     items: Vec<CatalogItem>,
     active_keys_count: i64,
+    total_board_weight: i64,
+    total_board_ammo: i64,
+    total_board_points: i64,
+    avg_team_size: i64,
+    templates_composer_json: String,
     flash_msg: Option<String>,
     flash_err: Option<String>,
 }
@@ -225,21 +238,63 @@ pub async fn manage_event_page(
     .fetch_all(&state.pool)
     .await?;
 
+    let mut total_board_weight = 0i64;
+    let mut total_board_ammo = 0i64;
+    let mut total_board_points = 0i64;
+
     let tiles = raw_tiles
         .into_iter()
         .map(|tile| {
-            let summary = GoalRule::from_json(&tile.rule_json).human_summary();
+            total_board_weight += tile.weight;
+            total_board_ammo += tile.ammo_reward;
+            total_board_points += tile.points;
+            let rule = GoalRule::from_json(&tile.rule_json);
+            let summary = rule.human_summary();
+            let tracking_status = rule.tracking_status();
             TileEditView {
                 tile,
                 rule_summary: summary,
+                tracking_status,
             }
         })
         .collect();
+
+    let team_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM teams WHERE event_id = ?")
+        .bind(event.id)
+        .fetch_one(&state.pool)
+        .await?;
+    let member_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM team_members WHERE event_id = ?")
+            .bind(event.id)
+            .fetch_one(&state.pool)
+            .await?;
+    let avg_team_size = if team_count > 0 && member_count > 0 {
+        (member_count / team_count).max(1)
+    } else {
+        15
+    };
 
     let templates: Vec<TileTemplate> =
         sqlx::query_as("SELECT * FROM tile_templates ORDER BY category_tag ASC, title ASC")
             .fetch_all(&state.pool)
             .await?;
+
+    let composer_entries: Vec<serde_json::Value> = templates
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.id,
+                "title": t.title,
+                "category": t.category_tag,
+                "difficulty": t.difficulty,
+                "weight": t.weight,
+                "ammo": t.ammo_reward,
+                "scaling": t.scaling_mode,
+            })
+        })
+        .collect();
+    let templates_composer_json =
+        serde_json::to_string(&composer_entries).unwrap_or_else(|_| "[]".into());
 
     let log_types: Vec<CatalogLogType> = sqlx::query_as(
         r#"SELECT lt.id, lt.title, COALESCE(lc.title, 'General') AS category_title
@@ -270,6 +325,11 @@ pub async fn manage_event_page(
         log_types,
         items,
         active_keys_count,
+        total_board_weight,
+        total_board_ammo,
+        total_board_points,
+        avg_team_size,
+        templates_composer_json,
         flash_msg: q.msg,
         flash_err: q.err,
     })
@@ -479,6 +539,18 @@ pub struct UpsertTileForm {
     #[serde(default)]
     pub verification_mode: String,
     #[serde(default)]
+    pub difficulty: String,
+    #[serde(default = "def_2")]
+    pub weight: i64,
+    #[serde(default)]
+    pub scaling_mode: String,
+    #[serde(default = "def_1_f64")]
+    pub scaling_per_player: f64,
+    #[serde(default)]
+    pub recipe_kind: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
     pub rule_json: String,
     // Simple visual builder fallback fields when rule_json isn't pre-built by JS
     #[serde(default)]
@@ -498,6 +570,8 @@ pub struct UpsertTileForm {
 }
 
 fn def_1() -> i64 { 1 }
+fn def_2() -> i64 { 2 }
+fn def_1_f64() -> f64 { 1.0 }
 
 fn parse_rule_from_form(form: &UpsertTileForm) -> GoalRule {
     if !form.rule_json.trim().is_empty()
@@ -519,6 +593,7 @@ fn parse_rule_from_form(form: &UpsertTileForm) -> GoalRule {
         "single_match" => AggregationKind::SingleMatch,
         "distinct_members" => AggregationKind::DistinctMembers,
         "distinct_field" => AggregationKind::DistinctField,
+        "streak" => AggregationKind::Streak,
         _ => AggregationKind::Count,
     };
 
@@ -537,6 +612,8 @@ fn parse_rule_from_form(form: &UpsertTileForm) -> GoalRule {
         subgoals: vec![SubGoalRule {
             label: form.title.trim().to_string(),
             log_type_ids: log_ids,
+            log_type_hints: Vec::new(),
+            item_name_hint: None,
             aggregation: agg,
             value_field: if vf.is_empty() { None } else { Some(vf.to_string()) },
             target,
@@ -558,12 +635,29 @@ pub async fn upsert_tile(
         return Err(AppError::BadRequest("Tile title is required.".into()));
     }
 
-    let rule = parse_rule_from_form(&form);
+    let mut rule = parse_rule_from_form(&form);
+    let log_types: Vec<(i64, String)> = sqlx::query_as("SELECT id, title FROM torn_log_types")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    let items: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM torn_items")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    if !log_types.is_empty() || !items.is_empty() {
+        rule.resolve_against_catalog(&log_types, &items);
+    }
+
     let rule_json = rule.to_json();
     let ver_mode = match form.verification_mode.as_str() {
         "auto" | "manual" | "hybrid" => form.verification_mode.as_str(),
         _ => "hybrid",
     };
+    let diff = match form.difficulty.as_str() {
+        "easy" | "medium" | "hard" | "rng" | "meme" => form.difficulty.as_str(),
+        _ => "medium",
+    };
+    let weight = form.weight.clamp(1, 20);
     let max_comps: Option<i64> = form
         .max_completions
         .trim()
@@ -575,8 +669,8 @@ pub async fn upsert_tile(
     sqlx::query(
         r#"INSERT INTO event_tiles
            (event_id, row_idx, col_idx, title, description, points, ammo_reward, repeatable,
-            max_completions, verification_mode, rule_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            max_completions, verification_mode, rule_json, difficulty, weight, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(event_id, row_idx, col_idx) DO UPDATE SET
              title = excluded.title,
              description = excluded.description,
@@ -585,7 +679,9 @@ pub async fn upsert_tile(
              repeatable = excluded.repeatable,
              max_completions = excluded.max_completions,
              verification_mode = excluded.verification_mode,
-             rule_json = excluded.rule_json"#,
+             rule_json = excluded.rule_json,
+             difficulty = excluded.difficulty,
+             weight = excluded.weight"#,
     )
     .bind(event.id)
     .bind(form.row_idx.max(0))
@@ -598,6 +694,8 @@ pub async fn upsert_tile(
     .bind(max_comps)
     .bind(ver_mode)
     .bind(&rule_json)
+    .bind(diff)
+    .bind(weight)
     .bind(now)
     .execute(&state.pool)
     .await?;
@@ -608,10 +706,14 @@ pub async fn upsert_tile(
         } else {
             form.template_category.trim()
         };
+        let scaling_mode = if form.scaling_mode == "per_player" { "per_player" } else { "fixed" };
+        let recipe = if form.recipe_kind.trim().is_empty() { "custom" } else { form.recipe_kind.trim() };
         sqlx::query(
             r#"INSERT INTO tile_templates
-               (title, description, category_tag, points, ammo_reward, repeatable, verification_mode, rule_json, created_by_torn_id, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+               (title, description, category_tag, points, ammo_reward, repeatable, verification_mode,
+                rule_json, difficulty, weight, scaling_mode, scaling_per_player, recipe_kind, notes,
+                created_by_torn_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         )
         .bind(title)
         .bind(form.description.trim())
@@ -621,7 +723,14 @@ pub async fn upsert_tile(
         .bind(i64::from(form.repeatable.is_some()))
         .bind(ver_mode)
         .bind(&rule_json)
+        .bind(diff)
+        .bind(weight)
+        .bind(scaling_mode)
+        .bind(form.scaling_per_player.max(0.05))
+        .bind(recipe)
+        .bind(form.notes.trim())
         .bind(user.torn_id)
+        .bind(now)
         .bind(now)
         .execute(&state.pool)
         .await?;
@@ -639,6 +748,8 @@ pub struct ApplyTemplateForm {
     pub template_id: i64,
     pub row_idx: i64,
     pub col_idx: i64,
+    #[serde(default)]
+    pub team_size: Option<usize>,
 }
 
 pub async fn apply_template_to_tile(
@@ -654,11 +765,20 @@ pub async fn apply_template_to_tile(
         .await?
         .ok_or_else(|| AppError::NotFound("Tile template not found".into()))?;
 
+    let mut rule = GoalRule::from_json(&tmpl.rule_json);
+    if tmpl.scaling_mode == "per_player"
+        && let Some(sz) = form.team_size
+        && sz > 0
+    {
+        rule = rule.scaled_for_team_size(sz, tmpl.scaling_per_player);
+    }
+
     let now = chrono::Utc::now().timestamp();
     sqlx::query(
         r#"INSERT INTO event_tiles
-           (event_id, row_idx, col_idx, title, description, points, ammo_reward, repeatable, verification_mode, rule_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (event_id, row_idx, col_idx, title, description, points, ammo_reward, repeatable,
+            verification_mode, rule_json, difficulty, weight, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(event_id, row_idx, col_idx) DO UPDATE SET
              title = excluded.title,
              description = excluded.description,
@@ -666,7 +786,9 @@ pub async fn apply_template_to_tile(
              ammo_reward = excluded.ammo_reward,
              repeatable = excluded.repeatable,
              verification_mode = excluded.verification_mode,
-             rule_json = excluded.rule_json"#,
+             rule_json = excluded.rule_json,
+             difficulty = excluded.difficulty,
+             weight = excluded.weight"#,
     )
     .bind(event.id)
     .bind(form.row_idx.max(0))
@@ -677,7 +799,9 @@ pub async fn apply_template_to_tile(
     .bind(tmpl.ammo_reward)
     .bind(tmpl.repeatable)
     .bind(&tmpl.verification_mode)
-    .bind(&tmpl.rule_json)
+    .bind(rule.to_json())
+    .bind(&tmpl.difficulty)
+    .bind(tmpl.weight)
     .bind(now)
     .execute(&state.pool)
     .await?;
@@ -685,6 +809,114 @@ pub async fn apply_template_to_tile(
     Ok(Redirect::to(&format!(
         "/events/{slug}/manage?msg={}",
         urlencoding::encode(&format!("Cloned template '{}' onto ({},{})", tmpl.title, form.row_idx, form.col_idx))
+    ))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct BatchApplyTemplatesForm {
+    pub template_ids_csv: String,
+    #[serde(default)]
+    pub team_size: Option<usize>,
+}
+
+/// Multi-select Board Composer: places a batch of selected library templates onto the next open board slots,
+/// scaling any `per_player` templates by `team_size` automatically!
+pub async fn apply_templates_batch(
+    RequireEventsTeam(_user): RequireEventsTeam,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Form(form): Form<BatchApplyTemplatesForm>,
+) -> AppResult<Response> {
+    let event = load_event(&state, &slug).await?;
+    let ids: Vec<i64> = form
+        .template_ids_csv
+        .split(',')
+        .filter_map(|s| s.trim().parse::<i64>().ok())
+        .collect();
+    if ids.is_empty() {
+        return Ok(Redirect::to(&format!(
+            "/events/{slug}/manage?err={}",
+            urlencoding::encode("Select at least one template to add to the board.")
+        ))
+        .into_response());
+    }
+
+    let occupied_rows: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT row_idx, col_idx FROM event_tiles WHERE event_id = ?")
+            .bind(event.id)
+            .fetch_all(&state.pool)
+            .await?;
+    let mut occupied: HashSet<(i64, i64)> = occupied_rows.into_iter().collect();
+
+    let cols = if event.is_bingo() { event.grid_cols.max(1) } else { 5 };
+    let max_rows = if event.is_bingo() { event.grid_rows.max(1) } else { 200 };
+    let now = chrono::Utc::now().timestamp();
+
+    let mut added = 0usize;
+    let mut added_weight = 0i64;
+    let mut cursor_r = 0i64;
+    let mut cursor_c = 0i64;
+
+    for tid in ids {
+        // Advance to next unoccupied slot
+        while cursor_r < max_rows && occupied.contains(&(cursor_r, cursor_c)) {
+            cursor_c += 1;
+            if cursor_c >= cols {
+                cursor_c = 0;
+                cursor_r += 1;
+            }
+        }
+        if cursor_r >= max_rows {
+            break;
+        }
+
+        let Some(tmpl) = sqlx::query_as::<_, TileTemplate>("SELECT * FROM tile_templates WHERE id = ?")
+            .bind(tid)
+            .fetch_optional(&state.pool)
+            .await?
+        else {
+            continue;
+        };
+
+        let mut rule = GoalRule::from_json(&tmpl.rule_json);
+        if tmpl.scaling_mode == "per_player"
+            && let Some(sz) = form.team_size
+            && sz > 0
+        {
+            rule = rule.scaled_for_team_size(sz, tmpl.scaling_per_player);
+        }
+
+        sqlx::query(
+            r#"INSERT INTO event_tiles
+               (event_id, row_idx, col_idx, title, description, points, ammo_reward, repeatable,
+                verification_mode, rule_json, difficulty, weight, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+        )
+        .bind(event.id)
+        .bind(cursor_r)
+        .bind(cursor_c)
+        .bind(&tmpl.title)
+        .bind(&tmpl.description)
+        .bind(tmpl.points)
+        .bind(tmpl.ammo_reward)
+        .bind(tmpl.repeatable)
+        .bind(&tmpl.verification_mode)
+        .bind(rule.to_json())
+        .bind(&tmpl.difficulty)
+        .bind(tmpl.weight)
+        .bind(now)
+        .execute(&state.pool)
+        .await?;
+
+        occupied.insert((cursor_r, cursor_c));
+        added += 1;
+        added_weight += tmpl.weight;
+    }
+
+    Ok(Redirect::to(&format!(
+        "/events/{slug}/manage?msg={}",
+        urlencoding::encode(&format!("Added {added} tile(s) from library (+{added_weight} total weight)!"))
     ))
     .into_response())
 }
@@ -1115,12 +1347,23 @@ pub async fn remove_team_member(
 }
 
 // =========================================================================
-// Reusable Tile Template Library
+// Reusable Tile Template Library (Fresh Pass)
 // =========================================================================
+
+#[derive(Deserialize, Default)]
+pub struct TemplatesQuery {
+    pub q: Option<String>,
+    pub category: Option<String>,
+    pub difficulty: Option<String>,
+    pub edit_id: Option<i64>,
+    pub msg: Option<String>,
+    pub err: Option<String>,
+}
 
 struct TemplateDisplay {
     tmpl: TileTemplate,
     rule_summary: String,
+    tracking_status: &'static str,
 }
 
 #[derive(Template)]
@@ -1129,29 +1372,83 @@ struct TemplatesLibraryTemplate {
     app_name: String,
     user: User,
     templates: Vec<TemplateDisplay>,
+    categories: Vec<String>,
+    total_count: usize,
+    total_weight: i64,
+    needs_catalog_count: usize,
+    editing: Option<TileTemplate>,
+    editing_rule_json: String,
+    filter_q: String,
+    filter_category: String,
+    filter_difficulty: String,
     log_types: Vec<CatalogLogType>,
     items: Vec<CatalogItem>,
+    flash_msg: Option<String>,
+    flash_err: Option<String>,
 }
 
 pub async fn templates_library_page(
     RequireEventsTeam(user): RequireEventsTeam,
     State(state): State<AppState>,
+    Query(query): Query<TemplatesQuery>,
 ) -> AppResult<Response> {
     let raw: Vec<TileTemplate> =
         sqlx::query_as("SELECT * FROM tile_templates ORDER BY category_tag ASC, title ASC")
             .fetch_all(&state.pool)
             .await?;
 
-    let templates = raw
-        .into_iter()
-        .map(|tmpl| {
-            let summary = GoalRule::from_json(&tmpl.rule_json).human_summary();
-            TemplateDisplay {
-                tmpl,
-                rule_summary: summary,
-            }
-        })
-        .collect();
+    let mut cat_set: BTreeSet<String> = BTreeSet::new();
+    let mut needs_catalog_count = 0usize;
+    let total_count = raw.len();
+
+    let fq = query.q.unwrap_or_default().trim().to_string();
+    let fq_lower = fq.to_ascii_lowercase();
+    let fcat = query.category.unwrap_or_default().trim().to_string();
+    let fdiff = query.difficulty.unwrap_or_default().trim().to_string();
+
+    let mut editing: Option<TileTemplate> = None;
+    let mut templates = Vec::new();
+    let mut total_weight = 0i64;
+
+    for tmpl in raw {
+        cat_set.insert(tmpl.category_tag.clone());
+        let rule = GoalRule::from_json(&tmpl.rule_json);
+        let tracking_status = rule.tracking_status();
+        if tracking_status == "needs_catalog" {
+            needs_catalog_count += 1;
+        }
+        if query.edit_id == Some(tmpl.id) {
+            editing = Some(tmpl.clone());
+        }
+
+        if !fcat.is_empty() && tmpl.category_tag != fcat {
+            continue;
+        }
+        if !fdiff.is_empty() && tmpl.difficulty != fdiff {
+            continue;
+        }
+        if !fq_lower.is_empty()
+            && !tmpl.title.to_ascii_lowercase().contains(&fq_lower)
+            && !tmpl.description.to_ascii_lowercase().contains(&fq_lower)
+            && !tmpl.notes.to_ascii_lowercase().contains(&fq_lower)
+            && !tmpl.category_tag.to_ascii_lowercase().contains(&fq_lower)
+        {
+            continue;
+        }
+
+        total_weight += tmpl.weight;
+        let rule_summary = rule.human_summary();
+        templates.push(TemplateDisplay {
+            tmpl,
+            rule_summary,
+            tracking_status,
+        });
+    }
+
+    let editing_rule_json = editing
+        .as_ref()
+        .map(|e| e.rule_json.clone())
+        .unwrap_or_else(|| "{}".into());
 
     let log_types: Vec<CatalogLogType> = sqlx::query_as(
         r#"SELECT lt.id, lt.title, COALESCE(lc.title, 'General') AS category_title
@@ -1171,13 +1468,26 @@ pub async fn templates_library_page(
         app_name: state.cfg.branding.app_name.clone(),
         user,
         templates,
+        categories: cat_set.into_iter().collect(),
+        total_count,
+        total_weight,
+        needs_catalog_count,
+        editing,
+        editing_rule_json,
+        filter_q: fq,
+        filter_category: fcat,
+        filter_difficulty: fdiff,
         log_types,
         items,
+        flash_msg: query.msg,
+        flash_err: query.err,
     })
 }
 
 #[derive(Deserialize)]
 pub struct CreateTemplateForm {
+    #[serde(default)]
+    pub edit_id: String,
     pub title: String,
     #[serde(default)]
     pub description: String,
@@ -1191,6 +1501,18 @@ pub struct CreateTemplateForm {
     pub repeatable: Option<String>,
     #[serde(default)]
     pub verification_mode: String,
+    #[serde(default)]
+    pub difficulty: String,
+    #[serde(default = "def_2")]
+    pub weight: i64,
+    #[serde(default)]
+    pub scaling_mode: String,
+    #[serde(default = "def_1_f64")]
+    pub scaling_per_player: f64,
+    #[serde(default)]
+    pub recipe_kind: String,
+    #[serde(default)]
+    pub notes: String,
     #[serde(default)]
     pub rule_json: String,
     #[serde(default)]
@@ -1210,6 +1532,9 @@ pub async fn create_tile_template(
     State(state): State<AppState>,
     Form(form): Form<CreateTemplateForm>,
 ) -> AppResult<Response> {
+    if form.title.trim().is_empty() {
+        return Err(AppError::BadRequest("Template title is required.".into()));
+    }
     let fake_upsert = UpsertTileForm {
         row_idx: 0,
         col_idx: 0,
@@ -1220,6 +1545,12 @@ pub async fn create_tile_template(
         repeatable: form.repeatable.clone(),
         max_completions: String::new(),
         verification_mode: form.verification_mode.clone(),
+        difficulty: form.difficulty.clone(),
+        weight: form.weight,
+        scaling_mode: form.scaling_mode.clone(),
+        scaling_per_player: form.scaling_per_player,
+        recipe_kind: form.recipe_kind.clone(),
+        notes: form.notes.clone(),
         rule_json: form.rule_json,
         simple_log_type_id: form.simple_log_type_id,
         simple_aggregation: form.simple_aggregation,
@@ -1229,7 +1560,20 @@ pub async fn create_tile_template(
         save_as_template: None,
         template_category: form.category_tag.clone(),
     };
-    let rule = parse_rule_from_form(&fake_upsert);
+
+    let mut rule = parse_rule_from_form(&fake_upsert);
+    let log_types: Vec<(i64, String)> = sqlx::query_as("SELECT id, title FROM torn_log_types")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    let items: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM torn_items")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    if !log_types.is_empty() || !items.is_empty() {
+        rule.resolve_against_catalog(&log_types, &items);
+    }
+
     let cat = if form.category_tag.trim().is_empty() {
         "General"
     } else {
@@ -1239,12 +1583,56 @@ pub async fn create_tile_template(
         "auto" | "manual" | "hybrid" => form.verification_mode.as_str(),
         _ => "hybrid",
     };
+    let diff = match form.difficulty.as_str() {
+        "easy" | "medium" | "hard" | "rng" | "meme" => form.difficulty.as_str(),
+        _ => "medium",
+    };
+    let scaling_mode = if form.scaling_mode == "per_player" { "per_player" } else { "fixed" };
+    let recipe = if form.recipe_kind.trim().is_empty() { "custom" } else { form.recipe_kind.trim() };
     let now = chrono::Utc::now().timestamp();
+
+    if let Ok(eid) = form.edit_id.trim().parse::<i64>()
+        && eid > 0
+    {
+        sqlx::query(
+            r#"UPDATE tile_templates
+               SET title = ?, description = ?, category_tag = ?, points = ?, ammo_reward = ?,
+                   repeatable = ?, verification_mode = ?, rule_json = ?, difficulty = ?, weight = ?,
+                   scaling_mode = ?, scaling_per_player = ?, recipe_kind = ?, notes = ?, updated_at = ?
+               WHERE id = ?"#,
+        )
+        .bind(form.title.trim())
+        .bind(form.description.trim())
+        .bind(cat)
+        .bind(form.points.max(0))
+        .bind(form.ammo_reward.max(0))
+        .bind(i64::from(form.repeatable.is_some()))
+        .bind(ver)
+        .bind(rule.to_json())
+        .bind(diff)
+        .bind(form.weight.clamp(1, 20))
+        .bind(scaling_mode)
+        .bind(form.scaling_per_player.max(0.05))
+        .bind(recipe)
+        .bind(form.notes.trim())
+        .bind(now)
+        .bind(eid)
+        .execute(&state.pool)
+        .await?;
+
+        return Ok(Redirect::to(&format!(
+            "/templates?msg={}",
+            urlencoding::encode(&format!("Updated template '{}'.", form.title.trim()))
+        ))
+        .into_response());
+    }
 
     sqlx::query(
         r#"INSERT INTO tile_templates
-           (title, description, category_tag, points, ammo_reward, repeatable, verification_mode, rule_json, created_by_torn_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+           (title, description, category_tag, points, ammo_reward, repeatable, verification_mode,
+            rule_json, difficulty, weight, scaling_mode, scaling_per_player, recipe_kind, notes,
+            created_by_torn_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
     )
     .bind(form.title.trim())
     .bind(form.description.trim())
@@ -1254,12 +1642,70 @@ pub async fn create_tile_template(
     .bind(i64::from(form.repeatable.is_some()))
     .bind(ver)
     .bind(rule.to_json())
+    .bind(diff)
+    .bind(form.weight.clamp(1, 20))
+    .bind(scaling_mode)
+    .bind(form.scaling_per_player.max(0.05))
+    .bind(recipe)
+    .bind(form.notes.trim())
     .bind(user.torn_id)
+    .bind(now)
     .bind(now)
     .execute(&state.pool)
     .await?;
 
-    Ok(Redirect::to("/templates").into_response())
+    Ok(Redirect::to(&format!(
+        "/templates?msg={}",
+        urlencoding::encode(&format!("Saved '{}' to Tile Library.", form.title.trim()))
+    ))
+    .into_response())
+}
+
+pub async fn duplicate_tile_template(
+    RequireEventsTeam(user): RequireEventsTeam,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    let orig: TileTemplate = sqlx::query_as("SELECT * FROM tile_templates WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Template not found".into()))?;
+    let now = chrono::Utc::now().timestamp();
+    let new_title = format!("{} (Copy)", orig.title);
+    let res = sqlx::query(
+        r#"INSERT INTO tile_templates
+           (title, description, category_tag, points, ammo_reward, repeatable, verification_mode,
+            rule_json, difficulty, weight, scaling_mode, scaling_per_player, recipe_kind, notes,
+            created_by_torn_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(&new_title)
+    .bind(&orig.description)
+    .bind(&orig.category_tag)
+    .bind(orig.points)
+    .bind(orig.ammo_reward)
+    .bind(orig.repeatable)
+    .bind(&orig.verification_mode)
+    .bind(&orig.rule_json)
+    .bind(&orig.difficulty)
+    .bind(orig.weight)
+    .bind(&orig.scaling_mode)
+    .bind(orig.scaling_per_player)
+    .bind(&orig.recipe_kind)
+    .bind(&orig.notes)
+    .bind(user.torn_id)
+    .bind(now)
+    .bind(now)
+    .execute(&state.pool)
+    .await?;
+
+    let new_id = res.last_insert_rowid();
+    Ok(Redirect::to(&format!(
+        "/templates?edit_id={new_id}&msg={}",
+        urlencoding::encode(&format!("Duplicated as '{new_title}'. Edit it below!"))
+    ))
+    .into_response())
 }
 
 pub async fn delete_tile_template(
@@ -1271,5 +1717,149 @@ pub async fn delete_tile_template(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    Ok(Redirect::to("/templates").into_response())
+    Ok(Redirect::to("/templates?msg=Template+deleted").into_response())
+}
+
+pub async fn seed_starter_pack_action(
+    RequireEventsTeam(user): RequireEventsTeam,
+    State(state): State<AppState>,
+) -> AppResult<Response> {
+    let pack = pt_starter_pack();
+    let (inserted, _updated, skipped) = upsert_templates_batch(&state.pool, user.torn_id, &pack, false)
+        .await
+        .map_err(AppError::Internal)?;
+
+    Ok(Redirect::to(&format!(
+        "/templates?msg={}",
+        urlencoding::encode(&format!(
+            "Loaded PT Starter Pack: {inserted} added, {skipped} already existed."
+        ))
+    ))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct GenerateTravelForm {
+    #[serde(default = "def_10")]
+    pub flights: i64,
+}
+
+pub async fn generate_travel_all_action(
+    RequireEventsTeam(user): RequireEventsTeam,
+    State(state): State<AppState>,
+    Form(form): Form<GenerateTravelForm>,
+) -> AppResult<Response> {
+    let pack = build_all_travel_destination_templates(form.flights.clamp(1, 500));
+    let (inserted, _updated, skipped) = upsert_templates_batch(&state.pool, user.torn_id, &pack, false)
+        .await
+        .map_err(AppError::Internal)?;
+
+    Ok(Redirect::to(&format!(
+        "/templates?category=Travel&msg={}",
+        urlencoding::encode(&format!(
+            "Generated all 11 Torn Travel destination tiles ({}× flights): {inserted} added, {skipped} already existed.",
+            form.flights
+        ))
+    ))
+    .into_response())
+}
+
+pub async fn resolve_templates_catalog_action(
+    RequireEventsTeam(_user): RequireEventsTeam,
+    State(state): State<AppState>,
+) -> AppResult<Response> {
+    let resolved = resolve_all_templates_against_catalog(&state.pool)
+        .await
+        .map_err(AppError::Internal)?;
+    let msg = if resolved == 0 {
+        "No additional templates resolved. Make sure Torn Log Types & Items have been synced on /admin first."
+            .to_string()
+    } else {
+        format!("Auto-resolved verified Torn log/item IDs on {resolved} template(s)!")
+    };
+    Ok(Redirect::to(&format!("/templates?msg={}", urlencoding::encode(&msg))).into_response())
+}
+
+pub async fn export_templates_json(
+    RequireEventsTeam(_user): RequireEventsTeam,
+    State(state): State<AppState>,
+) -> AppResult<Response> {
+    let raw: Vec<TileTemplate> =
+        sqlx::query_as("SELECT * FROM tile_templates ORDER BY category_tag ASC, title ASC")
+            .fetch_all(&state.pool)
+            .await?;
+
+    let export: Vec<TileTemplateInput> = raw
+        .into_iter()
+        .map(|t| TileTemplateInput {
+            title: t.title,
+            description: t.description,
+            category_tag: t.category_tag,
+            points: t.points,
+            ammo_reward: t.ammo_reward,
+            repeatable: t.repeatable != 0,
+            verification_mode: t.verification_mode,
+            difficulty: t.difficulty,
+            weight: t.weight,
+            scaling_mode: t.scaling_mode,
+            scaling_per_player: t.scaling_per_player,
+            recipe_kind: t.recipe_kind,
+            notes: t.notes,
+            rule: GoalRule::from_json(&t.rule_json),
+        })
+        .collect();
+
+    let body = serde_json::to_string_pretty(&export).unwrap_or_else(|_| "[]".into());
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"pt-events-tile-library.json\"".to_string(),
+            ),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ImportJsonForm {
+    pub json_payload: String,
+    #[serde(default)]
+    pub overwrite_by_title: Option<String>,
+}
+
+pub async fn import_templates_json(
+    RequireEventsTeam(user): RequireEventsTeam,
+    State(state): State<AppState>,
+    Form(form): Form<ImportJsonForm>,
+) -> AppResult<Response> {
+    let parsed: Vec<TileTemplateInput> = match serde_json::from_str(form.json_payload.trim()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(Redirect::to(&format!(
+                "/templates?err={}",
+                urlencoding::encode(&format!("Invalid JSON array of templates: {e}"))
+            ))
+            .into_response());
+        }
+    };
+
+    let (inserted, updated, skipped) = upsert_templates_batch(
+        &state.pool,
+        user.torn_id,
+        &parsed,
+        form.overwrite_by_title.is_some(),
+    )
+    .await
+    .map_err(AppError::Internal)?;
+
+    Ok(Redirect::to(&format!(
+        "/templates?msg={}",
+        urlencoding::encode(&format!(
+            "Imported JSON templates: {inserted} inserted, {updated} updated, {skipped} skipped."
+        ))
+    ))
+    .into_response())
 }

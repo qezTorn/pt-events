@@ -7,8 +7,12 @@ use axum::{
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+use crate::crypto::generate_api_token;
 use crate::db::record_audit;
-use crate::domain::models::{AllowedFaction, User};
+use crate::domain::{
+    models::{AllowedFaction, ApiTokenRow, User},
+    starter_pack::resolve_all_templates_against_catalog,
+};
 use crate::error::{AppError, AppResult};
 use crate::web::{AppState, auth::RequireAdmin, format_ts_utc, render_template};
 
@@ -16,6 +20,7 @@ use crate::web::{AppState, auth::RequireAdmin, format_ts_utc, render_template};
 pub struct AdminQuery {
     pub msg: Option<String>,
     pub err: Option<String>,
+    pub new_token: Option<String>,
 }
 
 struct FactionDisplay {
@@ -24,19 +29,29 @@ struct FactionDisplay {
     cached_members: i64,
 }
 
+struct TokenDisplay {
+    row: ApiTokenRow,
+    last_used_str: String,
+    expires_str: String,
+    is_revoked: bool,
+}
+
 #[derive(Template)]
 #[template(path = "admin.html")]
 struct AdminTemplate {
     app_name: String,
     torn_comment: String,
+    public_base_url: String,
     user: User,
     factions: Vec<FactionDisplay>,
     users: Vec<User>,
+    tokens: Vec<TokenDisplay>,
     has_service_key: bool,
     log_cat_count: i64,
     log_type_count: i64,
     item_count: i64,
     active_keys_total: i64,
+    new_token: Option<String>,
     flash_msg: Option<String>,
     flash_err: Option<String>,
 }
@@ -73,6 +88,31 @@ pub async fn admin_page(
     .fetch_all(&state.pool)
     .await?;
 
+    let raw_tokens: Vec<ApiTokenRow> = sqlx::query_as(
+        "SELECT id, name, token_prefix, scopes, created_by_torn_id, last_used_at, expires_at, revoked_at, created_at FROM api_tokens ORDER BY created_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let tokens = raw_tokens
+        .into_iter()
+        .map(|row| {
+            let last_used_str = format_ts_utc(row.last_used_at);
+            let expires_str = if row.expires_at.is_some() {
+                format_ts_utc(row.expires_at)
+            } else {
+                "Never".into()
+            };
+            let is_revoked = row.revoked_at.is_some();
+            TokenDisplay {
+                row,
+                last_used_str,
+                expires_str,
+                is_revoked,
+            }
+        })
+        .collect();
+
     let log_cat_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM torn_log_categories")
         .fetch_one(&state.pool)
         .await?;
@@ -90,14 +130,17 @@ pub async fn admin_page(
     render_template(AdminTemplate {
         app_name: state.cfg.branding.app_name.clone(),
         torn_comment: state.cfg.branding.torn_api_comment.clone(),
+        public_base_url: state.cfg.server.public_base_url.clone(),
         user,
         factions,
         users,
+        tokens,
         has_service_key: !state.cfg.torn_api.public_service_key.trim().is_empty(),
         log_cat_count,
         log_type_count,
         item_count,
         active_keys_total,
+        new_token: q.new_token,
         flash_msg: q.msg,
         flash_err: q.err,
     })
@@ -396,14 +439,129 @@ pub async fn sync_torn_catalogs(
 
     drop(key);
 
+    let resolved = resolve_all_templates_against_catalog(&state.pool)
+        .await
+        .unwrap_or(0);
+
     Ok(Redirect::to(&format!(
         "/admin?msg={}",
         urlencoding::encode(&format!(
-            "Synced {} log categories, {} log types, and {} Torn items.",
+            "Synced {} log categories, {} log types, and {} Torn items. Auto-resolved {} tile template(s)!",
             cats.len(),
             types.len(),
-            items.len()
+            items.len(),
+            resolved
         ))
     ))
     .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CreateApiTokenForm {
+    pub name: String,
+    #[serde(default)]
+    pub scope_catalogs_read: Option<String>,
+    #[serde(default)]
+    pub scope_templates_read: Option<String>,
+    #[serde(default)]
+    pub scope_templates_write: Option<String>,
+    #[serde(default)]
+    pub scope_web_login: Option<String>,
+    #[serde(default)]
+    pub expires_days: String,
+}
+
+pub async fn create_api_token(
+    RequireAdmin(user): RequireAdmin,
+    State(state): State<AppState>,
+    Form(form): Form<CreateApiTokenForm>,
+) -> AppResult<Response> {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Token name is required.".into()));
+    }
+
+    let mut scopes = Vec::new();
+    if form.scope_catalogs_read.is_some() { scopes.push("catalogs:read"); }
+    if form.scope_templates_read.is_some() { scopes.push("templates:read"); }
+    if form.scope_templates_write.is_some() { scopes.push("templates:write"); }
+    if form.scope_web_login.is_some() { scopes.push("web_login"); }
+    if scopes.is_empty() {
+        return Ok(Redirect::to(&format!(
+            "/admin?err={}",
+            urlencoding::encode("Select at least one permission scope for the token.")
+        ))
+        .into_response());
+    }
+    let scopes_csv = scopes.join(",");
+
+    let now = chrono::Utc::now().timestamp();
+    let expires_at = form
+        .expires_days
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|&d| d > 0)
+        .map(|d| now + d * 86400);
+
+    let (raw_token, prefix, token_hash) = generate_api_token();
+    sqlx::query(
+        r#"INSERT INTO api_tokens (name, token_prefix, token_hash, scopes, created_by_torn_id, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind(name)
+    .bind(&prefix)
+    .bind(&token_hash)
+    .bind(&scopes_csv)
+    .bind(user.torn_id)
+    .bind(expires_at)
+    .bind(now)
+    .execute(&state.pool)
+    .await?;
+
+    let _ = record_audit(
+        &state.pool,
+        None,
+        user.torn_id,
+        &user.name,
+        "admin",
+        "api_token_created",
+        &format!("Created automation token '{}' ({}…) [{}]", name, prefix, scopes_csv),
+        serde_json::json!({ "name": name, "scopes": scopes_csv }),
+    )
+    .await;
+
+    Ok(Redirect::to(&format!(
+        "/admin?new_token={}&msg={}",
+        urlencoding::encode(&raw_token),
+        urlencoding::encode("Automation token created! Copy it now — it will never be shown again.")
+    ))
+    .into_response())
+}
+
+pub async fn revoke_api_token(
+    RequireAdmin(user): RequireAdmin,
+    State(state): State<AppState>,
+    Path(token_id): Path<i64>,
+) -> AppResult<Response> {
+    let now = chrono::Utc::now().timestamp();
+    sqlx::query("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+        .bind(now)
+        .bind(token_id)
+        .execute(&state.pool)
+        .await?;
+
+    let _ = record_audit(
+        &state.pool,
+        None,
+        user.torn_id,
+        &user.name,
+        "admin",
+        "api_token_revoked",
+        &format!("Revoked automation token #{token_id}"),
+        serde_json::json!({ "token_id": token_id }),
+    )
+    .await;
+
+    Ok(Redirect::to("/admin?msg=Automation+token+revoked").into_response())
 }

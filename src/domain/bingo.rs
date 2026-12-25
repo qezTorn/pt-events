@@ -182,6 +182,8 @@ mod tests {
                     max_completions: None,
                     verification_mode: "hybrid".into(),
                     rule_json: "{}".into(),
+                    difficulty: "medium".into(),
+                    weight: 2,
                     locked_by_team_id: None,
                     locked_at: None,
                 });

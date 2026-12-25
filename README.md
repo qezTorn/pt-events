@@ -13,10 +13,12 @@ General-purpose **OSRS-style Bingo & Battleship** faction-family event platform 
   - **Bingo**: configurable `R×C` grid, tile points + row/col/diag/blackout bonuses, Standard vs. Lockout toggle.
   - **Battleship**: Hidden Ship Grid + Task Board (Ammo Pool); Captains/Officers place fleets in Setup (with random auto-place fallback at launch), complete repeatable or one-time tasks to earn Ammo, and fire at opponent grids.
 - **Non-Technical Events Team Tooling**:
-  - Visual Torn-log Goal Rule Builder backed by cached Torn `logcategories`, `logtypes`, and `items` (team counts, sums, single drops, N-distinct teammates, distinct field values, AND/OR sub-goals, data filters) + reusable **Tile Template Library**.
+  - **Recipe-First Tile Library** (`/templates`): 8 plain-English recipes (*Action Counter, Send Item to Player, Drop/Pack Pull, Cumulative Cash/Sum, Travel Destination + 1-click All-11-Countries Generator, 1-click Plushie/Flower Item Sets, Streak/In-a-Row, Manual/Screenshot*) plus an expandable Advanced AND/OR Rule Editor, Edit/Duplicate, Difficulty & Task Weight badges, Team-Size Scaling (`×team`), **PT Starter Pack (40+ curated ideas)**, JSON Import/Export, and automatic Torn catalog ID resolution.
+  - **Multi-Select Board Composer** (`/events/:slug/manage`): pick multiple tiles from the library with a live projected **Board Weight** & **Ammo** counter and automatic per-player target scaling.
+  - **Scoped Automation & Bot Tokens** (`/admin` → `/api/v1/*`): Admin-issued, revocable, SHA-256 hashed `pte_…` bearer tokens for external scripts, tile-seeding assistants, or future Discord bots without ever sharing a Torn API key (plus optional `web_login` scope).
   - Hybrid manual proof uploads (PNG/JPG/WebP magic-byte checked) + Events Team review queue + audited manual progress/ammo overrides.
   - **3-Scope Live Sync**: Player (*Sync My Logs*), Captain/Officer (*Sync My Team*), and Events Team/Admin (*Sync Everybody*) with live HTMX progress bars and configurable dedup cooldown.
-  - **Payouts & Per-Faction HQ Accounting**: concurrent-safe `Claim → Pay → Verify` multi-staff locking, cash payouts grouped by recipient faction with per-faction HQ CSV exports, financial budget/spend accounting, immutable audit log, and on-demand Torn item-send log verification.
+  - **Payouts & Per-Faction HQ Accounting**: concurrent-safe `Claim → Pay → Verify` multi-staff locking, cash payouts grouped by recipient faction with per-faction HQ CSV exports, financial budget/spend accounting, immutable audit log, and on-demand Torn item-send log verification (`log=4102`).
 
 ## Quickstart (Home Server / Cloudflare Tunnel)
 

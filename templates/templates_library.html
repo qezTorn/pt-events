@@ -1,11 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Tile Template Library — {{ app_name }}{% endblock %}
+{% block title %}Tile Library — {{ app_name }}{% endblock %}
 {% block nav %}{% include "partials/auth_nav.html" %}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div>
-    <h1>Reusable Tile Template Library</h1>
-    <p class="muted">Build Torn-log goal presets once and clone them onto any future Bingo or Battleship event in one click.</p>
+    <h1>PT Tile Library &amp; Recipe Generator</h1>
+    <p class="muted">Create, organize, weight, and edit reusable Bingo &amp; Battleship tiles—no Torn API jargon required.</p>
+  </div>
+  <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+    <form method="post" action="/templates/seed-starter-pack" style="display:inline;">
+      <button type="submit" class="btn btn-success btn-sm">⚡ Load PT Starter Pack (40+ Ideas)</button>
+    </form>
+    <form method="post" action="/templates/resolve-catalog" style="display:inline;">
+      <button type="submit" class="btn btn-primary btn-sm">🔗 Auto-Resolve Torn IDs</button>
+    </form>
+    <a class="btn btn-ghost btn-sm" href="/templates/export.json">⬇ Export JSON</a>
+  </div>
+</div>
+
+{% match flash_msg %}{% when Some with (m) %}<div class="alert alert-success">{{ m }}</div>{% when None %}{% endmatch %}
+{% match flash_err %}{% when Some with (e) %}<div class="alert alert-danger">{{ e }}</div>{% when None %}{% endmatch %}
+
+{# Library Summary Stats #}
+<div class="grid-4" style="margin-bottom:1rem;">
+  <div class="stat-box"><div class="stat-label">Total Library Tiles</div><div class="stat-value">{{ total_count }}</div></div>
+  <div class="stat-box"><div class="stat-label">Visible Pool Weight</div><div class="stat-value">{{ total_weight }}</div><div class="small muted">Battleship target: ~150 total weight</div></div>
+  <div class="stat-box"><div class="stat-label">Categories</div><div class="stat-value">{{ categories.len() }}</div></div>
+  <div class="stat-box">
+    <div class="stat-label">Catalog ID Status</div>
+    <div class="stat-value" style="color:{% if needs_catalog_count > 0 %}var(--warn){% else %}var(--success){% endif %};">
+      {% if needs_catalog_count > 0 %}{{ needs_catalog_count }} pending{% else %}All Resolved{% endif %}
+    </div>
+    <div class="small muted">{% if needs_catalog_count > 0 %}Sync Torn Catalogs on /admin{% else %}Ready for auto-tracking{% endif %}</div>
   </div>
 </div>
 
@@ -20,75 +46,261 @@
   {% endfor %}
 </datalist>
 
-<div class="card" x-data="goalRuleBuilder()">
-  <h2 style="margin-top:0;">Create Reusable Template</h2>
+{# Hidden raw JSON container so Alpine hydrates safely during Edit mode without attribute escaping issues #}
+<textarea id="initial-rule-json" style="display:none;">{{ editing_rule_json }}</textarea>
+
+{# Create / Edit Recipe-First Tile Wizard #}
+<div class="card {% match editing %}{% when Some with (_e) %}card-warn{% when None %}{% endmatch %}"
+     x-data="goalRuleBuilder(document.getElementById('initial-rule-json').value, '{% match editing %}{% when Some with (e) %}{{ e.recipe_kind }}{% when None %}action_count{% endmatch %}')">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+    <h2 style="margin:0;">
+      {% match editing %}
+        {% when Some with (e) %}Editing Template: {{ e.title }}{% when None %}Create New Tile Template{% endmatch %}
+    </h2>
+    {% match editing %}
+      {% when Some with (_e) %}<a class="btn btn-ghost btn-sm" href="/templates">Cancel Edit</a>{% when None %}
+    {% endmatch %}
+  </div>
+
   <form method="post" action="/templates">
-    <input type="hidden" name="rule_json" :value="toRuleJson()">
+    {% match editing %}
+      {% when Some with (e) %}<input type="hidden" name="edit_id" value="{{ e.id }}">{% when None %}
+    {% endmatch %}
+
+    {% include "partials/recipe_wizard.html" %}
+
+    <h3 style="margin:0.85rem 0 0.5rem 0;">Step 2 — Tile Details, Difficulty Weight &amp; Scaling</h3>
     <div class="form-row">
-      <div class="form-group"><label>Title</label><input type="text" name="title" required placeholder="e.g. City Find Rare Item"></div>
-      <div class="form-group"><label>Category Tag</label><input type="text" name="category_tag" value="General" placeholder="Combat / Crimes / Drugs / City"></div>
-      <div class="form-group"><label>Default Points</label><input type="number" name="points" value="10" min="0"></div>
-      <div class="form-group"><label>Default Ammo</label><input type="number" name="ammo_reward" value="1" min="0"></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label>Description</label><input type="text" name="description"></div>
       <div class="form-group">
-        <label>Verification</label>
-        <select name="verification_mode">
-          <option value="hybrid">Hybrid</option>
-          <option value="auto">Auto Only</option>
-          <option value="manual">Manual Only</option>
+        <label>Title</label>
+        <input type="text" name="title" required placeholder="e.g. Billfold → FHC"
+               value="{% match editing %}{% when Some with (e) %}{{ e.title }}{% when None %}{% endmatch %}">
+      </div>
+      <div class="form-group">
+        <label>Category</label>
+        <input type="text" name="category_tag" list="category-suggestions" required
+               value="{% match editing %}{% when Some with (e) %}{{ e.category_tag }}{% when None %}General{% endmatch %}">
+        <datalist id="category-suggestions">
+          <option value="Combat"><option value="Crimes 2.0"><option value="Travel"><option value="Casino & RNG">
+          <option value="Jail & Missions"><option value="Market & Items"><option value="Progression & Racing"><option value="PT Classics">
+        </datalist>
+      </div>
+      <div class="form-group" style="flex:0 0 130px;">
+        <label>Difficulty</label>
+        <select name="difficulty">
+          {% match editing %}
+            {% when Some with (e) %}
+              <option value="easy" {% if e.difficulty == "easy" %}selected{% endif %}>Easy</option>
+              <option value="medium" {% if e.difficulty == "medium" %}selected{% endif %}>Medium</option>
+              <option value="hard" {% if e.difficulty == "hard" %}selected{% endif %}>Hard</option>
+              <option value="rng" {% if e.difficulty == "rng" %}selected{% endif %}>RNG</option>
+              <option value="meme" {% if e.difficulty == "meme" %}selected{% endif %}>PT Meme</option>
+            {% when None %}
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+              <option value="rng">RNG</option>
+              <option value="meme">PT Meme</option>
+          {% endmatch %}
         </select>
       </div>
-      <label class="checkbox-label" style="margin-top:1.2rem;"><input type="checkbox" name="repeatable" value="1"><span>Repeatable</span></label>
-    </div>
-
-    <div class="card card-subtle">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
-        <strong>Goal Rule Definition</strong>
-        <button type="button" class="btn btn-sm" @click="addSubgoal()">+ Sub-Goal</button>
+      <div class="form-group" style="flex:0 0 100px;">
+        <label>Weight (1-20)</label>
+        <input type="number" name="weight" min="1" max="20"
+               value="{% match editing %}{% when Some with (e) %}{{ e.weight }}{% when None %}3{% endmatch %}">
       </div>
-      <template x-for="(sg, sIdx) in subgoals" :key="sIdx">
-        <div class="form-row" style="margin-bottom:0.5rem;">
-          <input type="text" x-model="sg.label" placeholder="Goal Label">
-          <input type="text" list="torn-logtype-list" x-model="sg.log_type_id" placeholder="Torn Log Type ID">
-          <select x-model="sg.aggregation">
-            <option value="count">Team Count</option>
-            <option value="sum_field">Sum Field</option>
-            <option value="single_match">Single Drop</option>
-            <option value="distinct_members">Distinct Members</option>
-            <option value="distinct_field">Distinct Field</option>
-          </select>
-          <input type="number" step="any" x-model="sg.target" placeholder="Target">
-          <button type="button" class="btn btn-ghost btn-sm" @click="addFilter(sIdx)">+ Filter</button>
-        </div>
-      </template>
+      <div class="form-group" style="flex:0 0 100px;">
+        <label>Bingo Pts</label>
+        <input type="number" name="points" min="0"
+               value="{% match editing %}{% when Some with (e) %}{{ e.points }}{% when None %}15{% endmatch %}">
+      </div>
+      <div class="form-group" style="flex:0 0 100px;">
+        <label>Ammo</label>
+        <input type="number" name="ammo_reward" min="0"
+               value="{% match editing %}{% when Some with (e) %}{{ e.ammo_reward }}{% when None %}2{% endmatch %}">
+      </div>
     </div>
 
-    <button type="submit" class="btn btn-primary">Save to Library</button>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Player Description</label>
+        <input type="text" name="description" placeholder="Shown on the event board to players"
+               value="{% match editing %}{% when Some with (e) %}{{ e.description }}{% when None %}{% endmatch %}">
+      </div>
+      <div class="form-group">
+        <label>Events Team Setup Notes (Internal)</label>
+        <input type="text" name="notes" placeholder="e.g. Set qez's Torn ID before launching"
+               value="{% match editing %}{% when Some with (e) %}{{ e.notes }}{% when None %}{% endmatch %}">
+      </div>
+    </div>
+
+    <div class="form-row" style="margin-bottom:0.85rem;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Verification Mode</label>
+        <select name="verification_mode">
+          {% match editing %}
+            {% when Some with (e) %}
+              <option value="hybrid" {% if e.verification_mode == "hybrid" %}selected{% endif %}>Hybrid (Auto Log + Proof Fallback)</option>
+              <option value="auto" {% if e.verification_mode == "auto" %}selected{% endif %}>Auto Torn Log Only</option>
+              <option value="manual" {% if e.verification_mode == "manual" %}selected{% endif %}>Manual Screenshot Proof Only</option>
+            {% when None %}
+              <option value="hybrid" selected>Hybrid (Auto Log + Proof Fallback)</option>
+              <option value="auto">Auto Torn Log Only</option>
+              <option value="manual">Manual Screenshot Proof Only</option>
+          {% endmatch %}
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label>Team-Size Scaling</label>
+        <select name="scaling_mode">
+          {% match editing %}
+            {% when Some with (e) %}
+              <option value="fixed" {% if e.scaling_mode != "per_player" %}selected{% endif %}>Fixed Target</option>
+              <option value="per_player" {% if e.scaling_mode == "per_player" %}selected{% endif %}>Scale to # of Players on Team</option>
+            {% when None %}
+              <option value="fixed" selected>Fixed Target</option>
+              <option value="per_player">Scale to # of Players on Team</option>
+          {% endmatch %}
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;flex:0 0 150px;">
+        <label>Per-Player Multiplier</label>
+        <input type="number" step="0.05" min="0.05" name="scaling_per_player"
+               value="{% match editing %}{% when Some with (e) %}{{ e.scaling_per_player }}{% when None %}1.0{% endmatch %}">
+      </div>
+      <label class="checkbox-label" style="margin-top:1.25rem;">
+        <input type="checkbox" name="repeatable" value="1" {% match editing %}{% when Some with (e) %}{% if e.repeatable != 0 %}checked{% endif %}{% when None %}{% endmatch %}>
+        <span>Repeatable Task</span>
+      </label>
+    </div>
+
+    <button type="submit" class="btn btn-primary">
+      {% match editing %}{% when Some with (_e) %}Save Template Changes{% when None %}Save Tile to Library{% endmatch %}
+    </button>
   </form>
 </div>
 
+{# Quick Batch Generators & JSON Import #}
+<div class="grid-2">
+  <div class="card card-subtle">
+    <h3 style="margin-top:0;">✈️ 1-Click Travel Batch Generator (All 11 Countries)</h3>
+    <p class="small muted">Generates one tile for every Torn international destination (Mexico → South Africa) in one click.</p>
+    <form method="post" action="/templates/generate-travel-all" class="form-row">
+      <div class="form-group" style="margin-bottom:0;flex:0 0 150px;">
+        <label>Flights per Country</label>
+        <input type="number" name="flights" value="10" min="1" max="500">
+      </div>
+      <button type="submit" class="btn btn-success btn-sm" style="flex:0 0 auto;">Generate All 11 Travel Tiles</button>
+    </form>
+  </div>
+
+  <div class="card card-subtle">
+    <details>
+      <summary style="cursor:pointer;font-weight:700;">📥 Import Tile Templates from JSON</summary>
+      <form method="post" action="/templates/import-json" style="margin-top:0.75rem;">
+        <div class="form-group">
+          <label>Paste JSON array (matches Export JSON &amp; <code>/api/v1/templates/bulk</code>)</label>
+          <textarea name="json_payload" rows="4" required placeholder='[{"title":"...","category_tag":"Combat","weight":3,"rule":{"combinator":"all","subgoals":[...]}}]'></textarea>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <label class="checkbox-label"><input type="checkbox" name="overwrite_by_title" value="1"><span>Overwrite matching titles</span></label>
+          <button type="submit" class="btn btn-primary btn-sm">Import JSON</button>
+        </div>
+      </form>
+    </details>
+  </div>
+</div>
+
+{# Search & Filter Bar + Library Table #}
 <div class="card">
-  <h2 style="margin-top:0;">Saved Templates ({{ templates.len() }})</h2>
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.85rem;">
+    <h2 style="margin:0;">Library Templates ({{ templates.len() }} shown · {{ total_weight }} total weight)</h2>
+    <form method="get" action="/templates" style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+      <input type="text" name="q" value="{{ filter_q }}" placeholder="Search tiles…" style="width:170px;">
+      <select name="category" style="width:auto;">
+        <option value="">All Categories</option>
+        {% for c in categories %}
+          <option value="{{ c }}" {% if filter_category == c.to_string() %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+      <select name="difficulty" style="width:auto;">
+        <option value="">All Difficulties</option>
+        <option value="easy" {% if filter_difficulty == "easy" %}selected{% endif %}>Easy</option>
+        <option value="medium" {% if filter_difficulty == "medium" %}selected{% endif %}>Medium</option>
+        <option value="hard" {% if filter_difficulty == "hard" %}selected{% endif %}>Hard</option>
+        <option value="rng" {% if filter_difficulty == "rng" %}selected{% endif %}>RNG</option>
+        <option value="meme" {% if filter_difficulty == "meme" %}selected{% endif %}>PT Meme</option>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+      {% if !filter_q.is_empty() || !filter_category.is_empty() || !filter_difficulty.is_empty() %}
+        <a class="btn btn-ghost btn-sm" href="/templates">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Tag</th><th>Title</th><th>Rule Summary</th><th>Defaults</th><th>Action</th></tr></thead>
+      <thead>
+        <tr>
+          <th>Category &amp; Tier</th>
+          <th>Title &amp; Notes</th>
+          <th>Rule &amp; Tracking</th>
+          <th>Weight / Rewards</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
       <tbody>
         {% for td in templates %}
           <tr>
-            <td><span class="badge">{{ td.tmpl.category_tag }}</span></td>
-            <td><strong>{{ td.tmpl.title }}</strong><div class="small muted">{{ td.tmpl.description }}</div></td>
-            <td class="small">{{ td.rule_summary }}</td>
-            <td class="small">{{ td.tmpl.points }} pts · {{ td.tmpl.ammo_reward }} ammo</td>
             <td>
-              <form method="post" action="/templates/{{ td.tmpl.id }}/delete">
-                <button type="submit" class="btn btn-danger btn-sm">Delete</button>
-              </form>
+              <span class="badge">{{ td.tmpl.category_tag }}</span>
+              <div style="margin-top:0.3rem;">
+                <span class="badge badge-{{ td.tmpl.difficulty }}">{{ td.tmpl.difficulty }}</span>
+                {% if td.tmpl.scaling_mode == "per_player" %}
+                  <span class="badge badge-setup" title="Scales automatically by team size when cloned onto an event">×team</span>
+                {% endif %}
+              </div>
+            </td>
+            <td>
+              <strong>{{ td.tmpl.title }}</strong>
+              {% if !td.tmpl.description.is_empty() %}<div class="small muted">{{ td.tmpl.description }}</div>{% endif %}
+              {% if !td.tmpl.notes.is_empty() %}<div class="small" style="color:var(--warn);margin-top:0.2rem;">📝 {{ td.tmpl.notes }}</div>{% endif %}
+            </td>
+            <td class="small">
+              <div>{{ td.rule_summary }}</div>
+              <div style="margin-top:0.25rem;">
+                {% if td.tracking_status == "auto_ready" %}
+                  <span class="badge badge-live">Auto Ready</span>
+                {% else if td.tracking_status == "needs_catalog" %}
+                  <span class="badge badge-warn">Needs Catalog Sync</span>
+                {% else %}
+                  <span class="badge">Manual Proof</span>
+                {% endif %}
+                <span class="muted">({{ td.tmpl.verification_mode }})</span>
+              </div>
+            </td>
+            <td class="small">
+              <strong>W: {{ td.tmpl.weight }}</strong>
+              <div class="muted">{{ td.tmpl.points }} pts · {{ td.tmpl.ammo_reward }} ammo</div>
+            </td>
+            <td>
+              <div style="display:flex;gap:0.3rem;flex-wrap:wrap;">
+                <a class="btn btn-primary btn-sm" href="/templates?edit_id={{ td.tmpl.id }}">Edit</a>
+                <form method="post" action="/templates/{{ td.tmpl.id }}/duplicate" style="display:inline;">
+                  <button type="submit" class="btn btn-ghost btn-sm">Copy</button>
+                </form>
+                <form method="post" action="/templates/{{ td.tmpl.id }}/delete" style="display:inline;" onsubmit="return confirm('Delete template {{ td.tmpl.title }}?');">
+                  <button type="submit" class="btn btn-danger btn-sm">✕</button>
+                </form>
+              </div>
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="5" class="muted">No saved templates yet.</td></tr>
+          <tr>
+            <td colspan="5" class="muted" style="text-align:center;padding:1.5rem;">
+              No templates match your filter. Click <strong>⚡ Load PT Starter Pack</strong> above to populate 40+ curated PT Battleship &amp; Bingo tiles immediately!
+            </td>
+          </tr>
         {% endfor %}
       </tbody>
     </table>
